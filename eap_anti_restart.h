@@ -83,21 +83,55 @@ static void eapNrLoad() {
 static bool ultraFastBootSave();
 
 static void eapNrPersistFrame() {
-  if (eapNrPersisted || !eapNrFrameValid || eapNrFrameLen < 1u || eapNrFrameLen > 8u) return;
+  uint8_t frameCopy[8] = {};
+  uint8_t len = 0;
+  bool valid = false;
+  portENTER_CRITICAL(&serviceSettingsMux);
+  const bool alreadyPersisted = eapNrPersisted;
+  valid = eapNrFrameValid;
+  len = eapNrFrameLen;
+  if (valid && len >= 1u && len <= 8u) memcpy(frameCopy, eapNrFrame, len);
+  portEXIT_CRITICAL(&serviceSettingsMux);
+  if (alreadyPersisted || !valid || len < 1u || len > 8u) return;
   char hex[17];
-  const uint8_t len = eapNrFrameLen;
   for (uint8_t i = 0; i < len; i++)
-    snprintf(hex + i * 2, 3, "%02X", eapNrFrame[i]);
+    snprintf(hex + i * 2, 3, "%02X", frameCopy[i]);
   hex[len * 2] = '\0';
   Preferences p;
   if (!p.begin(EAP_NR_NS, false)) return;
   const size_t n = p.putString(EAP_NR_KEY_FRAME, hex);
   p.end();
   if (n > 0) {
-    eapNrPersisted = true;
-    eapNrPersistPending = false;
+    portENTER_CRITICAL(&serviceSettingsMux);
+    // Only mark persisted if eapNrFrame did not change concurrently while writing NVS.
+    if (eapNrFrameValid && eapNrFrameLen == len && memcmp(eapNrFrame, frameCopy, len) == 0) {
+      eapNrPersisted = true;
+      eapNrPersistPending = false;
+    }
+    portEXIT_CRITICAL(&serviceSettingsMux);
     (void)ultraFastBootSave();
   }
+}
+
+static void eapNrReapplyModeOnModeChange(uint8_t mode) {
+  bool needPersist = false;
+  portENTER_CRITICAL(&serviceSettingsMux);
+  if (chinaRestoreLastRawValid && chinaRestoreLastDlc >= 1u && chinaRestoreLastDlc <= 8u) {
+    memcpy(eapNrFrame, chinaRestoreLastRaw, chinaRestoreLastDlc);
+    eapNrFrame[0] = chinaRestorePatchByte0(chinaRestoreLastRaw[0], mode);
+    eapNrFrameLen = chinaRestoreLastDlc;
+    eapNrFrameValid = true;
+    eapNrPersisted = false;
+    eapNrPersistPending = true;
+    needPersist = true;
+  } else if (eapNrFrameValid && eapNrFrameLen >= 1u && eapNrFrameLen <= 8u) {
+    eapNrFrame[0] = chinaRestorePatchByte0(eapNrFrame[0], mode);
+    eapNrPersisted = false;
+    eapNrPersistPending = true;
+    needPersist = true;
+  }
+  portEXIT_CRITICAL(&serviceSettingsMux);
+  if (needPersist) eapNrPersistFrame();
 }
 
 static void eapNrServicePersistInLoop() {
@@ -133,16 +167,24 @@ static bool eapNrSetEnabled(bool on) {
 }
 
 static esp_err_t eapNrTransmitChassisDirect(TickType_t txWait) {
+  uint8_t frameCopy[8] = {};
+  uint8_t len = 0;
+  bool valid = false;
+  portENTER_CRITICAL(&serviceSettingsMux);
+  valid = eapNrFrameValid;
+  len = eapNrFrameLen;
+  if (valid && len >= 1u && len <= 8u) memcpy(frameCopy, eapNrFrame, len);
+  portEXIT_CRITICAL(&serviceSettingsMux);
   if (!p4CanHandles[P4_CHASSIS] || !p4CanOnline[P4_CHASSIS] ||
-      eapNrFrameLen < 1u || eapNrFrameLen > 8u) {
+      !valid || len < 1u || len > 8u) {
     return ESP_ERR_INVALID_STATE;
   }
   twai_message_t f = {};
   f.identifier = 0x331u;
   f.extd = 0;
   f.rtr = 0;
-  f.data_length_code = eapNrFrameLen;
-  for (uint8_t i = 0; i < eapNrFrameLen; i++) f.data[i] = eapNrFrame[i];
+  f.data_length_code = len;
+  for (uint8_t i = 0; i < len; i++) f.data[i] = frameCopy[i];
   const esp_err_t err = twai_transmit_v2(p4CanHandles[P4_CHASSIS], &f, txWait);
   if (err == ESP_OK) __atomic_add_fetch(&p4CanTxAccepted[P4_CHASSIS], 1U, __ATOMIC_RELAXED);
   else __atomic_add_fetch(&p4CanTxRejected[P4_CHASSIS], 1U, __ATOMIC_RELAXED);
@@ -182,22 +224,24 @@ static void eapNrObserve331(uint8_t bus, uint32_t id, uint8_t dlc,
   eapNrStockMs = ms ? ms : 1u;
   uint8_t patched[8] = {};
   for (uint8_t i = 0; i < dlc; i++) patched[i] = data[i];
-  patched[0] = (uint8_t)((patched[0] & 0xC0u) | 0x1Bu);
+  portENTER_CRITICAL(&serviceSettingsMux);
+  const uint8_t mode = chinaRestoreMode;
+  const bool persist = chinaRestoreEnabled && eapNrEnabled;
+  patched[0] = chinaRestorePatchByte0(data[0], mode);
   bool changed = (eapNrFrameLen != dlc) || !eapNrFrameValid;
   for (uint8_t i = 0; i < dlc && !changed; i++)
     if (eapNrFrame[i] != patched[i]) changed = true;
-  if (!changed) return;
-  for (uint8_t i = 0; i < dlc; i++) eapNrFrame[i] = patched[i];
-  eapNrFrameLen = dlc;
-  eapNrFrameValid = true;
-  portENTER_CRITICAL(&serviceSettingsMux);
-  const bool persist = chinaRestoreEnabled && eapNrEnabled;
-  portEXIT_CRITICAL(&serviceSettingsMux);
-  // Defer NVS flash write out of the Core 1 CAN RX hot path to prevent cache stalls.
-  if (persist) {
-    eapNrPersisted = false;
-    eapNrPersistPending = true;
+  if (changed) {
+    for (uint8_t i = 0; i < dlc; i++) eapNrFrame[i] = patched[i];
+    eapNrFrameLen = dlc;
+    eapNrFrameValid = true;
+    // Defer NVS flash write out of the Core 1 CAN RX hot path to prevent cache stalls.
+    if (persist) {
+      eapNrPersisted = false;
+      eapNrPersistPending = true;
+    }
   }
+  portEXIT_CRITICAL(&serviceSettingsMux);
 }
 
 // High-priority continuous replay tick: called at the top of CAN-B service loop.
@@ -242,9 +286,15 @@ static void eapNrTick() {
 }
 
 static void eapNrStatsAppend(String &json) {
+  uint8_t frameCopy[8] = {};
+  uint8_t frameLen = 0;
+  bool frameValid = false;
   portENTER_CRITICAL(&serviceSettingsMux);
   const bool on = eapNrEnabled;
   const bool prereq = chinaRestoreEnabled;
+  frameValid = eapNrFrameValid;
+  frameLen = eapNrFrameLen;
+  if (frameValid && frameLen >= 1u && frameLen <= 8u) memcpy(frameCopy, eapNrFrame, frameLen);
   portEXIT_CRITICAL(&serviceSettingsMux);
   const uint32_t now = (uint32_t)millis();
   const bool stockFresh = eapNrStockMs != 0 &&
@@ -254,7 +304,7 @@ static void eapNrStatsAppend(String &json) {
   const char *state = "off";
   if (!on) state = "off";
   else if (!prereq) state = "prereq";
-  else if (!eapNrFrameValid) state = "wait_first";
+  else if (!frameValid) state = "wait_first";
   else state = "replaying";
 
   json += ",\"eap\":{\"enabled\":";
@@ -263,12 +313,12 @@ static void eapNrStatsAppend(String &json) {
   json += prereq ? "true" : "false";
   json += ",\"state\":\""; json += state;
   json += "\",\"cacheValid\":";
-  json += eapNrFrameValid ? "true" : "false";
-  json += ",\"cacheLen\":"; json += String((unsigned)eapNrFrameLen);
+  json += frameValid ? "true" : "false";
+  json += ",\"cacheLen\":"; json += String((unsigned)frameLen);
   json += ",\"cacheHex\":\"";
-  if (eapNrFrameValid) {
-    for (uint8_t i = 0; i < eapNrFrameLen; i++) {
-      char b[3]; snprintf(b, sizeof(b), "%02X", eapNrFrame[i]); json += b;
+  if (frameValid && frameLen <= 8u) {
+    for (uint8_t i = 0; i < frameLen; i++) {
+      char b[3]; snprintf(b, sizeof(b), "%02X", frameCopy[i]); json += b;
     }
   }
   json += "\",\"stockRx\":"; json += String((unsigned long)eapNrStockRx);

@@ -1389,6 +1389,9 @@ static void systemRecoveryWriteStatus(JsonWriterArduino &jw) {
   jw.u32("canTaskSnapshotBMaxLoopUs", (uint32_t)taskSnapshotB.maxLoopDurationUs);
   jw.u32("canTaskSnapshotBStackHighWater", (uint32_t)taskSnapshotB.stackHighWater);
   jw.boolean("canRecoverySleeping", recoverySleeping);
+  jw.u32("canRecoveryWakeRetryCount", (uint32_t)recoveryWakeRetryCount);
+  jw.boolean("canRecoveryWakeRetriesExhausted", recoveryWakeRetriesExhausted);
+  jw.boolean("canRecoveryColdRetriesExhausted", recoveryColdRetriesExhausted);
   jw.i32("twaiState", twaiStatusOk ? (int32_t)twaiNow.state : -1);
   jw.string("twaiStateName", twaiStatusOk ? twaiStateName(twaiNow.state) : "UNAVAILABLE");
   jw.u32("twaiBusOffCount", (uint32_t)(twaiBusOffCount));
@@ -4602,15 +4605,121 @@ static void httpDasTelemetryStats() {
 }
 
 
+static void serviceSettingsFormatHexCompact(const uint8_t *buf, uint8_t dlc, char *out, size_t outCap){
+  if(!out||outCap==0)return;
+  out[0]='\0';
+  if(!buf||dlc==0)return;
+  if(dlc>8u)dlc=8u;
+  size_t pos=0;
+  for(uint8_t i=0;i<dlc&&pos+3u<=outCap;i++){
+    snprintf(out+pos,3u,"%02X",buf[i]);
+    pos+=2u;
+  }
+  out[pos]='\0';
+}
 static void httpServiceSettingsStats(){
-  portENTER_CRITICAL(&serviceSettingsMux);const bool enabled=chinaRestoreEnabled;const uint32_t ok=chinaRestoreTxOk,fail=chinaRestoreTxFail;portEXIT_CRITICAL(&serviceSettingsMux);
-  String json;JsonWriterArduino jw(json);jw.boolean("ok",true);jw.boolean("chinaRestore",enabled);jw.u32("restoreTxOk",ok);jw.u32("restoreTxFail",fail);
+  uint8_t mode=CHINA_RESTORE_MODE_0X1B,lastDlc=0,lastTxDlc=0,logCount=0;
+  bool enabled=false,lastRawValid=false,lastTxValid=false;
+  uint32_t ok=0,fail=0,rxCount=0,logTotal=0;
+  uint8_t lastRaw[8]={},lastTx[8]={};
+  portENTER_CRITICAL(&serviceSettingsMux);
+  enabled=chinaRestoreEnabled;
+  mode=chinaRestoreMode;
+  ok=chinaRestoreTxOk;
+  fail=chinaRestoreTxFail;
+  rxCount=chinaRestoreRxCount;
+  lastRawValid=chinaRestoreLastRawValid;
+  lastDlc=chinaRestoreLastDlc;
+  if(lastRawValid&&lastDlc<=8u)memcpy(lastRaw,chinaRestoreLastRaw,lastDlc);
+  lastTxValid=chinaRestoreLastTxValid;
+  lastTxDlc=chinaRestoreLastTxDlc;
+  if(lastTxValid&&lastTxDlc<=8u)memcpy(lastTx,chinaRestoreLastTx,lastTxDlc);
+  logCount=chinaRestoreLogCount;
+  logTotal=chinaRestoreLogTotal;
+  portEXIT_CRITICAL(&serviceSettingsMux);
+
+  char rawHex[20]={},txHex[20]={};
+  if(lastRawValid)serviceSettingsFormatHexCompact(lastRaw,lastDlc,rawHex,sizeof(rawHex));
+  if(lastTxValid)serviceSettingsFormatHexCompact(lastTx,lastTxDlc,txHex,sizeof(txHex));
+
+  String json;json.reserve(640);
+  JsonWriterArduino jw(json);
+  jw.boolean("ok",true);
+  jw.boolean("chinaRestore",enabled);
+  jw.u32("restoreMode",(uint32_t)mode);
+  jw.string("restoreModeName",chinaRestoreModeName(mode));
+  jw.u32("restoreTxOk",ok);
+  jw.u32("restoreTxFail",fail);
+  jw.u32("restoreRxCount",rxCount);
+  jw.boolean("lastRawValid",lastRawValid);
+  jw.string("lastRawHex",rawHex);
+  jw.boolean("lastTxValid",lastTxValid);
+  jw.string("lastTxHex",txHex);
+  jw.u32("logCount",(uint32_t)logCount);
+  jw.u32("logCapacity",(uint32_t)CHINA_RESTORE_LOG_CAP);
+  jw.u32("logTotal",logTotal);
   jw.boolean("canEnter",!canTxAdministrativeHold&&!canUsbPassive()&&p4CanAllRunning());
   eapNrStatsAppend(json);  // EAP anti-restart diagnostics (cached 0x331 replay)
   jw.finish();server.send(200,"application/json",json);
 }
 static void httpServiceSettingsEnter(){if(serviceSettingsEnter()!=ESP_OK){server.send(409,"application/json","{\"error\":\"tx-unavailable\"}");return;}httpServiceSettingsStats();}
 static void httpServiceSettingsRestore(){bool enabled;if(!httpBoolArg("enabled",enabled)){server.send(400,"application/json","{\"error\":\"invalid-enabled\"}");return;}if(!serviceSettingsSetRestore(enabled)){server.send(503,"application/json","{\"error\":\"save-failed-or-busy\"}");return;}if(enabled&&eapNrEnabled){if(eapNrFrameValid&&!eapNrPersisted)eapNrPersistFrame();eapNrArmedMs=0;eapNrBurst=0;eapNrStockMs=0;eapNrLastReplayMs=0;}httpServiceSettingsStats();}
+static void httpServiceSettingsMode(){
+  if(!server.hasArg("mode")){server.send(400,"application/json","{\"error\":\"missing-mode\"}");return;}
+  const String raw=server.arg("mode");
+  if(raw!="0"&&raw!="1"&&raw!="2"&&raw!="3"){server.send(400,"application/json","{\"error\":\"invalid-mode\"}");return;}
+  const uint8_t mode=(uint8_t)raw.toInt();
+  if(!serviceSettingsSetMode(mode)){server.send(503,"application/json","{\"error\":\"save-failed-or-busy\"}");return;}
+  httpServiceSettingsStats();
+}
+static void httpServiceSettings0x331Csv(){
+  ChinaRestoreLogEntry *entries=(ChinaRestoreLogEntry*)malloc(sizeof(ChinaRestoreLogEntry)*CHINA_RESTORE_LOG_CAP);
+  if(!entries){server.send(503,"application/json","{\"ok\":false,\"error\":\"oom\"}");return;}
+  bool enabled=false;
+  uint8_t mode=CHINA_RESTORE_MODE_0X1B,count=0;
+  uint32_t rxTotal=0,logTotal=0;
+  portENTER_CRITICAL(&serviceSettingsMux);
+  enabled=chinaRestoreEnabled;
+  mode=chinaRestoreMode;
+  rxTotal=chinaRestoreRxCount;
+  logTotal=chinaRestoreLogTotal;
+  count=chinaRestoreLogCount;
+  if(count>CHINA_RESTORE_LOG_CAP)count=CHINA_RESTORE_LOG_CAP;
+  const uint8_t start=(count<CHINA_RESTORE_LOG_CAP)?0u:chinaRestoreLogHead;
+  for(uint8_t i=0;i<count;i++){
+    entries[i]=chinaRestoreLog[(uint8_t)((start+i)%CHINA_RESTORE_LOG_CAP)];
+  }
+  portEXIT_CRITICAL(&serviceSettingsMux);
+
+  String csv;
+  if(!csv.reserve(512u+(size_t)count*96u)){
+    free(entries);
+    server.send(503,"application/json","{\"ok\":false,\"error\":\"csv-oom\"}");
+    return;
+  }
+  char line[160];
+  snprintf(line,sizeof(line),
+    "#fw_version,%s\n#restore_enabled,%u\n#restore_mode,%u,%s\n#rx_total,%lu\n#log_count,%u\n#log_total,%lu\nms,dlc,mode,mode_name,echoed,tx1_ok,tx2_ok,busy,raw_hex,tx_hex\n",
+    FW_VERSION,enabled?1u:0u,(unsigned)mode,chinaRestoreModeName(mode),
+    (unsigned long)rxTotal,(unsigned)count,(unsigned long)logTotal);
+  csv+=line;
+  for(uint8_t i=0;i<count;i++){
+    const ChinaRestoreLogEntry &e=entries[i];
+    char rawHex[20]={},txHex[20]={};
+    serviceSettingsFormatHexCompact(e.raw,e.dlc,rawHex,sizeof(rawHex));
+    if(e.flags&0x01u)serviceSettingsFormatHexCompact(e.tx,e.dlc,txHex,sizeof(txHex));
+    snprintf(line,sizeof(line),"%lu,%u,%u,%s,%u,%u,%u,%u,%s,%s\n",
+      (unsigned long)e.ms,(unsigned)e.dlc,(unsigned)e.mode,chinaRestoreModeName(e.mode),
+      (e.flags&0x01u)?1u:0u,(e.flags&0x02u)?1u:0u,(e.flags&0x04u)?1u:0u,(e.flags&0x08u)?1u:0u,
+      rawHex,txHex);
+    csv+=line;
+  }
+  free(entries);
+  server.sendHeader("Content-Disposition","attachment; filename=Tesla-P4CAN-Ultra_0x331.csv");
+  server.sendHeader("Cache-Control","no-store");
+  server.setContentLength(csv.length());
+  server.send(200,"text/csv",csv);
+}
 static void httpServiceSettingsEapNr(){bool enabled;if(!httpBoolArg("enabled",enabled)){server.send(400,"application/json","{\"error\":\"invalid-enabled\"}");return;}if(!eapNrSetEnabled(enabled)){server.send(503,"application/json","{\"error\":\"save-failed-or-busy\"}");return;}httpServiceSettingsStats();}
 static void httpSummonRangeStats(){server.send(200,"application/json",sruStatsJson());}
 static void httpSummonRangeUpdate(){bool enabled;if(!httpBoolArg("enabled",enabled)){server.send(400,"application/json","{\"error\":\"invalid-enabled\"}");return;}if(activeProfileIsYl()){server.send(409,"application/json","{\"error\":\"unsupported-profile\"}");return;}if(!sruSetEnabled(enabled)){server.send(503,"application/json","{\"error\":\"save-failed-or-busy\"}");return;}httpSummonRangeStats();}
@@ -6789,6 +6898,8 @@ static void webTask(void *arg) {
     server.on("/api/service-mode/stats",HTTP_GET,httpServiceSettingsStats);
     server.on("/api/service-mode/enter",HTTP_POST,httpServiceSettingsEnter);
     server.on("/api/service-mode/restore",HTTP_POST,httpServiceSettingsRestore);
+    server.on("/api/service-mode/mode",HTTP_POST,httpServiceSettingsMode);
+    server.on("/api/service-mode/0x331.csv",HTTP_GET,httpServiceSettings0x331Csv);
     server.on("/api/service-mode/eap-nr",HTTP_POST,httpServiceSettingsEapNr);
     server.on("/api/summon-range/stats",HTTP_GET,httpSummonRangeStats);
     server.on("/api/summon-range/update",HTTP_POST,httpSummonRangeUpdate);

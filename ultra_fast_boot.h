@@ -159,13 +159,12 @@ static bool ultraFastBootSave() {
   b.usbPassive = canUsbPassive() ? 1u : 0u;
 
   portENTER_CRITICAL(&serviceSettingsMux);
-  b.chinaRestore = chinaRestoreEnabled ? 1u : 0u;
-  b.eapNrOn      = eapNrEnabled ? 1u : 0u;
-  portEXIT_CRITICAL(&serviceSettingsMux);
-
+  b.chinaRestore  = chinaRestoreEnabled ? 1u : 0u;
+  b.eapNrOn       = eapNrEnabled ? 1u : 0u;
   b.eapFrameValid = eapNrFrameValid ? 1u : 0u;
   b.eapFrameLen   = (eapNrFrameValid && eapNrFrameLen <= 8u) ? eapNrFrameLen : 0u;
   for (uint8_t i = 0; i < b.eapFrameLen; ++i) b.eapFrame[i] = eapNrFrame[i];
+  portEXIT_CRITICAL(&serviceSettingsMux);
 
   b.crc32 = ultraFastBootCrc32(reinterpret_cast<const uint8_t *>(&b),
                                sizeof(b) - sizeof(b.crc32));

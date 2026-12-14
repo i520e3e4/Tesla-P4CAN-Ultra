@@ -1,13 +1,15 @@
-# Tesla-P4CAN-Ultra (`v3.46.0-Ultra`)
+# Tesla-P4CAN-Ultra (`v3.47.0-Ultra`)
 
 > **Freedom404** · Developer: **lipanlp**
 > 基于 ESP32-P4 + 3× SN65HVD230（原生三路 TWAI CAN）的特斯拉车控与辅助驾驶增强固件。
 
 ---
 
-## 核心功能与本版强化（v3.46.0-Ultra）
+## 核心功能与本版强化（v3.47.0-Ultra）
 
-1. **Ultra 专属强化套件（v3.46.0-Ultra · 多协议蓝牙氛围灯 & P 挡防重启强化版）**
+1. **Ultra 专属强化套件（v3.47.0-Ultra · 局部唤醒防循环加固 & `0x331` 多模式策略/日志版）**
+   - **CAN 局部唤醒与单总线静默有界恢复**（`can_core.h` / `can_runtime.h`）：彻底修复驻车/哨兵模式局部唤醒（单总线活跃而其余总线休眠）或冷启动局部唤醒时每 10 秒无限硬重启三路 TWAI 控制器的循环问题；有界重试（最多 3 次）耗尽后自动切入低扰动被动休眠等待，待全总线恢复或真实完全静默后再自动重武装。
+   - **`0x331` 字节 0 四模式策略切换 + 64 条原始帧日志导出**（`service_settings.h` / `eap_anti_restart.h` / `web_api.h`）：服务模式新增 NVS 断电记忆的 `0x331` 字节 0 覆写模式选择（`0x1B 默认` / `0x12` / `低3位=3 保留Base` / `低3位=2 保留Base`），即时双回显、20 Hz 补发缓存与快速冷启动快照全程同步一致；同时被动记录最近 64 条原厂/覆写 `0x331` 帧并支持网页一键导出 CSV 排查。
    - **智能 CAN 联动蓝牙氛围灯（支持 LED BLE + LED DMX 全系）**（`ultra_ambient_ble.h`）：ESP32-P4/C5 作为 BLE 主机直连第三方 **LED BLE / XCP (`7E ... EF`)**、**LED DMX 00/01/03 (`7B FF ... BF`)** 及 **LED DMX 02/04 (`7B ... BF`)** 车载氛围灯（`0xFFE0/0xFFE1` 与 `0xFFF0/0xFFF3`），支持按设备名自动识别协议与手动切换；网页支持 1600 万色调色盘、7 大精选主题、亮度/流光模式/速度 NVS 断电记忆与一键 **「临时释放蓝牙」**；支持 **AP/NOA 冰蓝科技青、地板电赛道红/强回收翡翠绿、转向与眨眼闪绿、P 挡暖白迎宾/R 挡警戒橙、CAN 休眠自动熄灯** 五大独立实时联动。
    - **P 挡防重启与 BLE 栈稳定性加固**（`service_settings.h` / `eap_anti_restart.h` / `ultra_ambient_ble.h`）：`0x331` 即时回显改用 2 ms 有界等待避免丢帧、P 挡下强化 20 Hz 补发并将 NVS 持久化移出 CAN 接收热路径；氛围灯 BLE 任务栈扩容至 10 KB 并加严断连防竞态保护。
    - **CAN-First 极速冷启动快照**（`ultra_fast_boot.h`）：将车型、CAN GPIO、USB 被动模式与 `0x331` 免重启缓存打包为单条带 `FW_VERSION` 哈希 + IEEE CRC32 校验的 NVS 快照；冷启动跳过启动死等与 Wi-Fi/BLE 前置初始化，**约 3–8 ms 拉起三路原生 TWAI CAN 控制器并立即抢发 `0x331`**，同时保留完整 NVS 配置校验与安全模式回退。
@@ -61,7 +63,7 @@
 ## 成品固件与编译
 
 ### 直接刷入成品 OTA 固件
-* `firmware/Tesla-P4CAN-Ultra-v3.46.0-zhCN-C5-ota.bin`：适用于 **ESP32-P4 (rev v3.x) + ESP32-C5**（32MB Flash）的中文版网页 OTA 升级包。
+* `firmware/Tesla-P4CAN-Ultra-v3.47.0-zhCN-C5-ota.bin`：适用于 **ESP32-P4 (rev v3.x) + ESP32-C5**（32MB Flash）的中文版网页 OTA 升级包。
 * 刷入方式：P 挡连接模块热点 `P4-CAN-XXXX` → 浏览器访问 `http://192.168.4.1` → **`设置 → 固件更新`** → 上传 `.bin` 即可自动重启完成升级。
 
 ### 从源码编译（Arduino-ESP32 `3.3.12`）

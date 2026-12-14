@@ -770,6 +770,10 @@ static uint32_t recoveryLastHardRequestMs = 0;
 static uint32_t recoveryLastBothActiveMs = 0;
 static uint8_t recoveryColdRetryCount = 0;
 static bool recoveryColdRetriesExhausted = false;
+static bool recoveryColdExhaustedSawQuiet = false;
+static uint8_t recoveryWakeRetryCount = 0;
+static bool recoveryWakeRetriesExhausted = false;
+static uint32_t recoveryAllQuietStartMs = 0;
 
 static constexpr uint32_t RECOVERY_BUS_FRESH_MS = 3000;
 static constexpr uint32_t RECOVERY_SLEEP_QUIET_MS = 5000;

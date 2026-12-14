@@ -1247,8 +1247,18 @@ static bool recoveryHardReinitialize(uint8_t reason, uint8_t diagReason) {
   lastCanAFrameMs = 0;
   lastCanBFrameMs = 0;
   canInitTime = millis();
+  if (reason == CAN_SUP_HARD_MANUAL) {
+    recoveryColdRetryCount = 0;
+    recoveryColdRetriesExhausted = false;
+    recoveryColdExhaustedSawQuiet = false;
+    recoveryWakeRetryCount = 0;
+    recoveryWakeRetriesExhausted = false;
+    recoverySleeping = false;
+    recoveryAllQuietStartMs = 0;
+  }
   recoveryOneBusStaleStartMs = 0;
-  recoveryWakeAcquireStartMs = (reason == CAN_SUP_HARD_ACQUIRE || recoveryEverBothActive)
+  recoveryWakeAcquireStartMs = (!recoverySleeping && !recoveryWakeRetriesExhausted &&
+                                (reason == CAN_SUP_HARD_ACQUIRE || recoveryEverBothActive))
                                  ? (uint32_t)millis() : 0;
   canSubsystemBusy = false;
 
@@ -1383,32 +1393,53 @@ static void canSupervisorTask(void* arg) {
         // A single connected bus or sleeping vehicle is normal in survey mode.
         recoveryOneBusStaleStartMs = 0;
         recoveryWakeAcquireStartMs = 0;
+        recoveryAllQuietStartMs = 0;
+        recoveryWakeRetryCount = 0;
+        recoveryWakeRetriesExhausted = false;
       } else if (bothFresh) {
-        if (!recoveryEverBothActive || recoverySleeping || recoveryWakeAcquireStartMs != 0) {
+        if (!recoveryEverBothActive || recoverySleeping ||
+            recoveryWakeAcquireStartMs != 0 || recoveryWakeRetriesExhausted) {
           P4CAN_SERIAL_PRINTLN("[CAN SUP] required CAN buses active");
         }
         recoveryEverBothActive = true;
         recoverySleeping = false;
         recoveryWakeAcquireStartMs = 0;
         recoveryOneBusStaleStartMs = 0;
+        recoveryAllQuietStartMs = 0;
         recoveryLastBothActiveMs = now;
         recoveryColdRetryCount = 0;
         recoveryColdRetriesExhausted = false;
+        recoveryColdExhaustedSawQuiet = false;
+        recoveryWakeRetryCount = 0;
+        recoveryWakeRetriesExhausted = false;
       } else if (recoveryEverBothActive) {
         // Once a real active session has been observed, all three buses going quiet
         // together is treated as normal Tesla sleep, never as a CAN failure.
         if (!anyFresh) {
           recoveryOneBusStaleStartMs = 0;
+          if (recoveryAllQuietStartMs == 0) recoveryAllQuietStartMs = now ? now : 1u;
+          const bool fullQuietElapsed =
+              (uint32_t)(now - recoveryAllQuietStartMs) >= RECOVERY_SLEEP_QUIET_MS;
           if (!recoverySleeping && recoveryLastBothActiveMs != 0 &&
-              (uint32_t)(now - recoveryLastBothActiveMs) >= RECOVERY_SLEEP_QUIET_MS) {
+              (uint32_t)(now - recoveryLastBothActiveMs) >= RECOVERY_SLEEP_QUIET_MS &&
+              fullQuietElapsed) {
             recoverySleeping = true;
             recoveryWakeAcquireStartMs = 0;
+            recoveryWakeRetryCount = 0;
+            recoveryWakeRetriesExhausted = false;
             canRecoverySleepCount++;
             P4CAN_SERIAL_PRINTF("[CAN SUP] vehicle CAN sleep #%lu -> passive wait\n",
                           (unsigned long)canRecoverySleepCount);
+          } else if (recoverySleeping && recoveryWakeRetriesExhausted && fullQuietElapsed) {
+            // Partial wake ended and all buses stayed completely quiet for >= 5 s:
+            // re-arm bounded wake retries for the next real wake event.
+            recoveryWakeRetryCount = 0;
+            recoveryWakeRetriesExhausted = false;
+            recoveryWakeAcquireStartMs = 0;
           }
         } else {
-          if (recoverySleeping) {
+          recoveryAllQuietStartMs = 0;
+          if (recoverySleeping && !recoveryWakeRetriesExhausted) {
             recoverySleeping = false;
             recoveryWakeAcquireStartMs = now;
             canRecoveryWakeCount++;
@@ -1416,32 +1447,70 @@ static void canSupervisorTask(void* arg) {
                           (unsigned long)canRecoveryWakeCount);
           }
 
-          if (recoveryWakeAcquireStartMs == 0) {
+          if (!recoverySleeping && !recoveryWakeRetriesExhausted &&
+              recoveryWakeAcquireStartMs == 0) {
             if (recoveryOneBusStaleStartMs == 0) recoveryOneBusStaleStartMs = now;
-            if ((uint32_t)(now - recoveryOneBusStaleStartMs) >= RECOVERY_ONE_BUS_STALE_MS &&
-                (recoveryLastHardRequestMs == 0 ||
-                 (uint32_t)(now - recoveryLastHardRequestMs) >= RECOVERY_HARD_COOLDOWN_MS)) {
-              recoveryLastHardRequestMs = now;
-              recoveryOneBusStaleStartMs = 0;
-              requestCanSubsystemRestart(CAN_SUP_HARD_STALE, CAN_REC_ONE_BUS_STALE);
+            if ((uint32_t)(now - recoveryOneBusStaleStartMs) >= RECOVERY_ONE_BUS_STALE_MS) {
+              if (recoveryWakeRetryCount < RECOVERY_COLD_MAX_RETRIES) {
+                if (recoveryLastHardRequestMs == 0 ||
+                    (uint32_t)(now - recoveryLastHardRequestMs) >= RECOVERY_HARD_COOLDOWN_MS) {
+                  recoveryWakeRetryCount++;
+                  recoveryLastHardRequestMs = now;
+                  recoveryOneBusStaleStartMs = 0;
+                  P4CAN_SERIAL_PRINTF("[CAN SUP] one-bus stale retry %u/%u\n",
+                                (unsigned)recoveryWakeRetryCount,
+                                (unsigned)RECOVERY_COLD_MAX_RETRIES);
+                  requestCanSubsystemRestart(CAN_SUP_HARD_STALE, CAN_REC_ONE_BUS_STALE);
+                }
+              } else {
+                recoveryWakeRetriesExhausted = true;
+                recoverySleeping = true;
+                recoveryWakeAcquireStartMs = 0;
+                recoveryOneBusStaleStartMs = 0;
+                P4CAN_SERIAL_PRINTLN("[CAN SUP] one-bus stale retries exhausted -> passive wait");
+              }
             }
           }
         }
 
-        if (!recoverySleeping && recoveryWakeAcquireStartMs != 0 &&
-            (uint32_t)(now - recoveryWakeAcquireStartMs) >= RECOVERY_WAKE_ACQUIRE_MS &&
-            (recoveryLastHardRequestMs == 0 ||
-             (uint32_t)(now - recoveryLastHardRequestMs) >= RECOVERY_HARD_COOLDOWN_MS)) {
-          recoveryLastHardRequestMs = now;
-          recoveryWakeAcquireStartMs = now;
-          requestCanSubsystemRestart(CAN_SUP_HARD_ACQUIRE, CAN_REC_WAKE_ACQUIRE_TIMEOUT);
+        if (!recoverySleeping && !recoveryWakeRetriesExhausted &&
+            recoveryWakeAcquireStartMs != 0 &&
+            (uint32_t)(now - recoveryWakeAcquireStartMs) >= RECOVERY_WAKE_ACQUIRE_MS) {
+          if (recoveryWakeRetryCount < RECOVERY_COLD_MAX_RETRIES) {
+            if (recoveryLastHardRequestMs == 0 ||
+                (uint32_t)(now - recoveryLastHardRequestMs) >= RECOVERY_HARD_COOLDOWN_MS) {
+              recoveryWakeRetryCount++;
+              recoveryLastHardRequestMs = now;
+              recoveryWakeAcquireStartMs = now;
+              P4CAN_SERIAL_PRINTF("[CAN SUP] wake acquire retry %u/%u\n",
+                            (unsigned)recoveryWakeRetryCount,
+                            (unsigned)RECOVERY_COLD_MAX_RETRIES);
+              requestCanSubsystemRestart(CAN_SUP_HARD_ACQUIRE, CAN_REC_WAKE_ACQUIRE_TIMEOUT);
+            }
+          } else {
+            recoveryWakeRetriesExhausted = true;
+            recoverySleeping = true;
+            recoveryWakeAcquireStartMs = 0;
+            recoveryOneBusStaleStartMs = 0;
+            P4CAN_SERIAL_PRINTLN("[CAN SUP] wake acquire retries exhausted -> passive wait");
+          }
         }
       } else {
         // Cold boot / P4-CAN reset before a full A+B acquisition.
         // Retry hard initialization only a bounded number of times. If the
-        // vehicle is simply asleep, stop tearing controllers down and wait for
-        // a real CAN frame to wake the acquisition path.
-        if (anyFresh && recoveryWakeAcquireStartMs == 0) recoveryWakeAcquireStartMs = now;
+        // vehicle is asleep or in partial wake, stop tearing controllers down
+        // and wait passively for all buses or a full quiet->wake transition.
+        if (anyFresh) {
+          recoveryAllQuietStartMs = 0;
+          if (!recoveryColdRetriesExhausted && recoveryWakeAcquireStartMs == 0) {
+            recoveryWakeAcquireStartMs = now;
+          }
+        } else if (recoveryColdRetriesExhausted) {
+          if (recoveryAllQuietStartMs == 0) recoveryAllQuietStartMs = now ? now : 1u;
+          if ((uint32_t)(now - recoveryAllQuietStartMs) >= RECOVERY_SLEEP_QUIET_MS) {
+            recoveryColdExhaustedSawQuiet = true;
+          }
+        }
 
         uint32_t sinceInit = (uint32_t)(now - canInitTime);
         bool acquisitionTimedOut = (recoveryWakeAcquireStartMs != 0)
@@ -1463,15 +1532,20 @@ static void canSupervisorTask(void* arg) {
                         (unsigned)RECOVERY_COLD_MAX_RETRIES);
           requestCanSubsystemRestart(CAN_SUP_HARD_ACQUIRE, CAN_REC_COLD_ACQUIRE_TIMEOUT);
         } else if (recoveryColdRetryCount >= RECOVERY_COLD_MAX_RETRIES &&
-                   !recoveryColdRetriesExhausted) {
+                   !recoveryColdRetriesExhausted && acquisitionTimedOut) {
           recoveryColdRetriesExhausted = true;
+          recoveryColdExhaustedSawQuiet = false;
+          recoveryAllQuietStartMs = anyFresh ? 0 : (now ? now : 1u);
           recoverySleeping = true;
-          P4CAN_SERIAL_PRINTLN("[CAN SUP] no RX after bounded retries -> passive sleep/wake wait");
+          recoveryWakeAcquireStartMs = 0;
+          P4CAN_SERIAL_PRINTLN("[CAN SUP] no full RX after bounded retries -> passive sleep/wake wait");
         }
 
-        // If a real frame arrives after passive wait, resume bounded acquisition.
-        if (recoveryColdRetriesExhausted && anyFresh) {
+        // Only re-arm cold acquisition after a real quiet->wake edge so partial-wake
+        // cold boots do not immediately re-trigger an infinite hard-reinit loop.
+        if (recoveryColdRetriesExhausted && recoveryColdExhaustedSawQuiet && anyFresh) {
           recoveryColdRetriesExhausted = false;
+          recoveryColdExhaustedSawQuiet = false;
           recoverySleeping = false;
           recoveryColdRetryCount = 0;
           recoveryWakeAcquireStartMs = now;
