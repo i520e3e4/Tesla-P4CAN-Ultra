@@ -3290,15 +3290,15 @@ $('s3AutoToggle').onchange=async e=>{try{await post(e.target.checked?'/api/s3xy/
 function otaFailureDetail(d){if(!d||typeof d.error!=='string'||!d.error)return '';let text=d.error;if(typeof d.stage==='string'&&d.stage)text+=' · 阶段 '+d.stage;if(Number.isInteger(d.updateError))text+=' · 更新错误 '+d.updateError;if(Number.isInteger(d.receivedBytes))text+=' · 已接收 '+d.receivedBytes+' bytes';return text}
 async function readOtaStatus(){const c=new AbortController(),timer=setTimeout(()=>c.abort(),2500);try{const r=await dashboardFetch('/api/ota/status',{cache:'no-store',signal:c.signal});if(!r.ok)return null;const d=await r.json();return d&&Number.isInteger(d.attempt)?d:null}catch(e){return null}finally{clearTimeout(timer)}}
 $('otaUpload').onclick=async()=>{
- const f=$('otaFile').files[0],msg=$('otaMsg'),pr=$('otaProgress'),bar=$('otaBar');if(!f||otaUploading)return;
- otaUploading=true;otaUiPhase='uploading';setConn(true);pr.classList.add('show');bar.style.width='0%';msg.textContent='正在准备上传…';
- const fd=new FormData();fd.append('update',f,f.name);const x=new XMLHttpRequest();
+ const f=$('otaFile').files[0],msg=$('otaMsg'),pr=$('otaProgress'),bar=$('otaBar'),btn=$('otaUpload'),pick=$('otaChooseFile');if(!f||otaUploading)return;
+ otaUploading=true;otaUiPhase='uploading';if(btn)btn.disabled=true;if(pick)pick.disabled=true;setConn(true);pr.classList.add('show');bar.style.width='0%';msg.textContent='正在准备上传（暂停蓝牙与 CAN）…';
+ const fd=new FormData();fd.append('update',f,f.name);const x=new XMLHttpRequest();x.timeout=120000;
  const baseline=await readOtaStatus();
- const otaFail=t=>{msg.textContent=t+'。若 OTA 已开始，CAN 会保持停止。使用前请重启 P4-CAN。';otaUploading=false;otaUiPhase='idle';setConn(Date.now()-lastOk<=4200)};
- const transportFail=async t=>{msg.textContent=t+' · 正在检查控制器诊断…';const d=baseline?await readOtaStatus():null;const detail=d&&d.attempt!==baseline.attempt&&!d.inProgress&&d.ok===false?otaFailureDetail(d):'';otaFail(detail?t+' · '+detail:t)};
- x.open('POST','/update',true);msg.textContent='Uploading…';
+ const otaFail=t=>{msg.textContent=t+'。若 OTA 已开始，P4-CAN 将在约 8 秒后自动重启以恢复 CAN 与 Wi-Fi。';otaUploading=false;otaUiPhase='idle';if(btn)btn.disabled=false;if(pick)pick.disabled=false;setConn(Date.now()-lastOk<=4200)};
+ const transportFail=async t=>{msg.textContent=t+' · 正在检查控制器诊断…';const d=await readOtaStatus();const detail=d&&(!baseline||d.attempt!==baseline.attempt)&&!d.inProgress&&d.ok===false?otaFailureDetail(d):'';otaFail(detail?t+' · '+detail:t)};
+ x.open('POST','/update',true);msg.textContent='正在上传…';
  x.upload.onprogress=e=>{if(e.lengthComputable){const p=Math.round(e.loaded/e.total*100);bar.style.width=p+'%';msg.textContent='正在上传 '+p+'%'}};
- x.onload=()=>{let d=null;try{d=JSON.parse(x.responseText)}catch(e){}if(x.status===200&&d&&d.ok===true){bar.style.width='100%';msg.textContent='刷写成功 · 正在重启';otaUiPhase='rebooting';setConn(true);waitForP4CanReconnect({title:'OTA 完成 · 正在重启',sub:'Firmware update succeeded. Waiting for P4-CAN Wi-Fi to return.\nThe dashboard will reopen at HOME automatically.',minWaitMs:2800,otaSuccess:true})}else{const detail=otaFailureDetail(d);otaFail(detail?'OTA 失败 · '+detail:'OTA 失败 · 响应无效或未成功')}};
+ x.onload=()=>{let d=null;try{d=JSON.parse(x.responseText)}catch(e){}if(x.status===200&&d&&d.ok===true){bar.style.width='100%';msg.textContent='刷写成功 · 正在重启';otaUiPhase='rebooting';setConn(true);waitForP4CanReconnect({title:'OTA 完成 · 正在重启',sub:'固件更新成功，正在等待 P4-CAN Wi-Fi 重启恢复。\n恢复后将自动返回首页。',minWaitMs:2800,otaSuccess:true})}else{const detail=otaFailureDetail(d);otaFail(detail?'OTA 失败 · '+detail:'OTA 失败 · 响应无效或未成功')}};
  x.onerror=()=>transportFail('上传错误');x.onabort=()=>transportFail('上传已取消');x.ontimeout=()=>transportFail('上传超时');x.send(fd);
 };
 
@@ -3783,6 +3783,7 @@ function pollTick(force=false){
   else if(p==='panelR79'){pollDue('r79',800,fetchR79,now,force);pollDue('r79ApControl',800,fetchR79ApControl,now,force)}
   else if(p==='panelDiag'){if(activeDiagBody())pollDue('sys',1600,fetchSys,now,force);else pollDue('heartbeat',3000,fetchHeartbeat,now,false)}
   else if(p==='panelCanGpio')pollDue('heartbeat',3000,fetchHeartbeat,now,false);
+  else if(p==='panelOta')pollDue('heartbeat',2500,fetchHeartbeat,now,force);
   else if(p==='panelWireless')pollDue('s3',1000,fetchS3,now,force);
   else if(['panelDevice','panelDeviceDiag','panelPair'].includes(p))pollDue('s3',800,fetchS3,now,force);
   else if(p==='panelAbout')pollDue('about',3000,fetchAbout,now,force);
@@ -4129,7 +4130,7 @@ q('s3xyFeatureToggle').checked=s3xyEnabled;q('s3xyFeatureDesc').textContent="使
   back.onclick=closeSelectSheet;q('selectSheetCancel').onclick=closeSelectSheet;
   const file=q('otaFile'),name=q('otaFileName');
   q('otaChooseFile').onclick=()=>file.click();
-  file.onchange=()=>{const selected=file.files?.[0];name.textContent=selected?.name||'No file selected';name.classList.toggle('hasFile',!!selected)};
+  file.onchange=()=>{const selected=file.files?.[0];name.textContent=selected?.name||'未选择文件';name.classList.toggle('hasFile',!!selected);if(!otaUploading)fetchHeartbeat()};
 })();</script>
 
 

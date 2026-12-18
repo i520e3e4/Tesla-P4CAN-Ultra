@@ -66,6 +66,15 @@ int nRgb=0;bool ultraAmbCmdRgb(int,int,int,int){return ++nRgb>1;}
 for sig in ('static void ultraAmbUpperCopy(', 'static uint8_t ultraAmbResolveProto(', 'static void ultraAmbPushIfChanged('):
  cpp+='\n'+source_block(amb,sig)
 cpp+=r'''
+static bool canMaintActive=false,canMaintenanceStopped=false;
+static int otaSafeRestarts=0,otaEspRestarts=0;
+static void restartP4CanSafely(){++otaSafeRestarts;}
+struct EspStub{void restart(){++otaEspRestarts;}}ESP;
+static void *uAmbTaskHandle=nullptr,*s3xyTaskHandle=nullptr;
+static volatile bool uAmbOtaParked=true,s3xyOtaParked=true;
+#define canMaintenanceActive() (canMaintActive)
+'''+web[web.index('static volatile uint32_t otaLastProgressMs'):web.index('static void httpOtaUpload()')]+r'''
+#undef canMaintenanceActive
 int main(){
  WebServer srv;webWdgMutex=&canTxBarrierMutex;
  for(unsigned t:{0u,1u,2000u,2001u,UINT32_MAX}){
@@ -87,7 +96,17 @@ int main(){
  ultraAmbPushIfChanged(want);assert(nRgb==1 && !uAmbPushedValid && uAmbLiveR!=99);
  ultraAmbPushIfChanged(want);assert(nRgb==2 && uAmbPushedValid && uAmbLiveR==99);
  ultraAmbPushIfChanged(want);assert(nRgb==2);
- puts("PASS watchdog rollover, Ultra reset, sleep failures, DMX selection, RGB retry");
+ // Verify OTA post-failure 8 s grace auto-reboot and 45 s stall failsafe
+ canMaintActive=true;canMaintenanceStopped=true;otaInProgress=false;
+ tmMs=10000;otaArmFailReboot();
+ tmMs=17999;otaFailsafeRebootTick();assert(otaSafeRestarts==0);
+ tmMs=18002;otaFailsafeRebootTick();assert(otaSafeRestarts==1);
+ otaFailsafeRebootTick();assert(otaSafeRestarts==1);
+ otaInProgress=true;otaLastProgressMs=20000;
+ tmMs=64999;otaFailsafeRebootTick();assert(otaEspRestarts==0);
+ tmMs=65000;otaFailsafeRebootTick();assert(otaEspRestarts==1);
+ canMaintActive=false;otaInProgress=false;
+ puts("PASS watchdog rollover, Ultra reset, sleep failures, DMX selection, RGB retry, OTA failsafe reboot");
 }
 '''
 with tempfile.TemporaryDirectory() as tmp:

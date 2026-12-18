@@ -3,7 +3,7 @@
 > **Freedom404** · Developer: **lipanlp**
 > 基于 **ESP32-P4 + 3× SN65HVD230（原生三路 TWAI CAN）** 的特斯拉车控、行车仪表与辅助驾驶增强固件。
 
-当前版本：**`v3.48.2-Ultra`**　｜　[更新日志 (CHANGELOG)](CHANGELOG.md) · [中文离线演示](zh-CN/dashboard_demo.zh-CN.html) · [Releases 下载](https://github.com/lipanlp/Tesla-P4CAN-Ultra/releases)
+当前版本：**`v3.48.3-Ultra`**　｜　[更新日志 (CHANGELOG)](CHANGELOG.md) · [中文离线演示](zh-CN/dashboard_demo.zh-CN.html) · [Releases 下载](https://github.com/lipanlp/Tesla-P4CAN-Ultra/releases)
 
 ---
 
@@ -59,8 +59,8 @@
 ## 快速上手与固件刷写
 
 ### 1. 直接网页 OTA 升级（推荐）
-- **最新正式版（含氛围灯 9 项独立联动与自定义配色 + 折叠屏双栏 + 离车泊入修复）**：[firmware/Tesla-P4CAN-Ultra-v3.48.2-zhCN-C5-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.2-zhCN-C5-ota.bin)（适用于 **ESP32-P4 REV3.X + ESP32-C5 / 32 MB Flash**）
-- **历史对照包**：[firmware/Tesla-P4CAN-Ultra-v3.48.1-zhCN-C5-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.1-zhCN-C5-ota.bin)
+- **最新正式版（修复 OTA 选文件假断开、BLE/SDIO 冲突掉 Wi-Fi 与失败自动重启自愈 + 氛围灯 9 项独立联动配色 + 折叠屏双栏 + 离车泊入修复）**：[firmware/Tesla-P4CAN-Ultra-v3.48.3-zhCN-C5-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.3-zhCN-C5-ota.bin)（适用于 **ESP32-P4 REV3.X + ESP32-C5 / 32 MB Flash**）
+- **历史对照包**：[firmware/Tesla-P4CAN-Ultra-v3.48.2-zhCN-C5-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.2-zhCN-C5-ota.bin)
 - **刷写步骤**：
   1. 车辆挂 P 挡，手机连接模块默认热点 `P4-CAN-XXXX`；
   2. 浏览器访问 `http://192.168.4.1`；

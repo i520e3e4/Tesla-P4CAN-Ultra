@@ -5,6 +5,24 @@
 
 ---
 
+## `v3.48.3-Ultra` — 2026-12-19
+
+### 中文
+- **彻底修复网页 OTA 选文件假断开、ESP32-C5 SDIO 冲突掉 Wi-Fi 与失败后模块假死问题**（`web_api.h` / `ultra_ambient_ble.h` / `s3xy_ble.h` / `eap_anti_restart.h` / `ultra_wifi_sleep.h` / `Tesla-P4CAN-Ultra.ino` / 仪表盘）：
+  - **修复选 `.bin` 文件立即显示「已断开」**：在 `pollTick()` 补齐遗漏的 `panelOta` 2.5 s 心跳保活分支，并在选择 `.bin` 文件返回页面（`file.onchange`）时立即补发心跳，彻底消除 iOS/Android 文件选择器暂停页面超过 4.2 秒后状态栏假断开；
+  - **OTA 前彻底静默并发 BLE 与后台 Flash 写入**：`UPLOAD_FILE_START` 停 CAN 后自动断开并停泊氛围灯 `ultraAmbientTask` 与 S3XY `s3xyMapperTask`（最长等待 1.2 s 确认停泊），并在 `otaInProgress / canMaintenanceActive()` 期间暂停 `loop()` 中的 NVS 持久化、温度采样与 Wi-Fi 空闲休眠，杜绝 2.4 GHz 蓝牙扫描/发包与 1.7 MB Wi-Fi OTA 抢占 ESP32-C5 同一 SDIO 通道；
+  - **OTA 写入协作让渡与栈扩容**：每接收 ~2.8 KB（横跨每次 4 KB Flash 写入与 64 KB 块擦除）调用一次 `vTaskDelay(1)` 让渡 Core 0 给 IDLE 看门狗与 ESP-Hosted SDIO/lwIP 流控；SoftAP 启动后显式 `WiFi.setSleep(false)`；`webTask` 栈从 `8192 B` 扩容至 `12288 B`；
+  - **OTA 失败/卡死双保险自动重启自愈**（`otaFailsafeRebootTick()`）：一旦进入维护停 CAN 后发生上传中断或写入失败，保留 8 秒供浏览器拉取 `/api/ota/status` 诊断后自动安全重启；若极端情况下 ESP32-C5 SDIO 卡死导致 `webTask` 超过 45 秒无字节进展，Core 1 `loop()` 自动触发 `ESP.restart()` 经 GPIO54 硬件复位 ESP32-C5，约 10 秒内自动恢复 Wi-Fi 热点与三路 CAN，再也无需等车辆休眠断电。
+
+### English
+- **Root-Cause Fix for Web OTA Fake Disconnect, ESP32-C5 SDIO Wi-Fi Drop & Post-Failure Module Hang** (`web_api.h`, `ultra_ambient_ble.h`, `s3xy_ble.h`, `eap_anti_restart.h`, `ultra_wifi_sleep.h`, `Tesla-P4CAN-Ultra.ino`, dashboards):
+  - **Fixed Fake "Disconnected" Badge on File Picker**: Added the missing `panelOta` heartbeat branch to `pollTick()` and triggered an immediate `fetchHeartbeat()` on `file.onchange` so returning from iOS/Android native file sheets never leaves the header stuck on disconnected;
+  - **BLE & Background Flash Quiesce During OTA**: Park and disconnect `ultraAmbientTask` and park `s3xyMapperTask` (waiting up to 1.2 s before `Update.begin()`), and pause background `loop()` NVS/sensor/Wi-Fi-sleep ticks during `otaInProgress` / `canMaintenanceActive()` so ESP32-C5 2.4 GHz radio and 40 MHz SDIO are fully dedicated to the 1.7 MB OTA transfer;
+  - **Cooperative OTA Pacing & Stack Headroom**: Yield `vTaskDelay(1)` every ~2.8 KB during `UPLOAD_FILE_WRITE` across 4 KB writes / 64 KB block erases to keep Core 0 IDLE WDT and ESP-Hosted SDIO/lwIP flow control healthy; call `WiFi.setSleep(false)` on AP start; expand `webTask` stack from `8192 B` to `12288 B`;
+  - **Self-Healing Auto-Reboot Failsafe** (`otaFailsafeRebootTick()`): After an aborted/failed OTA past `prepareCanForMaintenance()`, wait 8 s for the browser to fetch `/api/ota/status` diagnostics and then automatically reboot (`restartP4CanSafely()`), plus a Core 1 45 s zero-progress stall failsafe (`ESP.restart()`) that hardware-resets ESP32-C5 via GPIO54 and restores both Wi-Fi AP and all 3 CAN buses without waiting for vehicle sleep.
+
+---
+
 ## `v3.48.2-Ultra` — 2026-12-18
 
 ### 中文

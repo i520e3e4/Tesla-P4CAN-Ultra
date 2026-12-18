@@ -136,6 +136,7 @@ static BLERemoteCharacteristic *uAmbWriteChar = nullptr;
 static BLERemoteCharacteristic *uAmbNtfChar   = nullptr;
 static TaskHandle_t             uAmbTaskHandle = nullptr;
 static volatile bool            uAmbBleDropped = false;
+static volatile bool            uAmbOtaParked  = false;
 
 // Last pushed hardware state (for clean diffing & minimal BLE traffic)
 struct UltraAmbDesired {
@@ -459,6 +460,7 @@ static bool ultraAmbEnsureBleStack() {
 }
 
 static bool ultraAmbRunScan(bool autoBindFirst) {
+  if (otaInProgress || canMaintenanceActive()) return false;
   if (!ultraAmbEnsureBleStack()) return false;
   if (s3xyBluetoothMasterIsEnabled() && s3xyScanMode != S3XY_SCAN_NONE) {
     vTaskDelay(pdMS_TO_TICKS(300));
@@ -566,6 +568,7 @@ static bool ultraAmbRunScan(bool autoBindFirst) {
 }
 
 static bool ultraAmbConnectBound() {
+  if (otaInProgress || canMaintenanceActive()) return false;
   if (!ultraAmbEnsureBleStack()) return false;
 
   char mac[20] = {}, nam[32] = {};
@@ -893,12 +896,30 @@ static void ultraAmbPushIfChanged(const UltraAmbDesired &want) {
   portEXIT_CRITICAL(&uAmbMux);
 }
 
+static void ultraAmbParkForOta() {
+  uAmbScanRequested = false;
+  if (uAmbClient && uAmbClient->isConnected()) {
+    P4BleLease lease;
+    if (!lease) return;
+    ultraAmbDisconnect();
+    uAmbConnState = UAMB_WAIT_NET;
+    __atomic_store_n(&uAmbForceSync, true, __ATOMIC_RELEASE);
+  }
+  __atomic_store_n(&uAmbOtaParked, true, __ATOMIC_RELEASE);
+}
+
 static void ultraAmbientTask(void *) {
   uint32_t nextRetryMs = 0;
   uint32_t retryBackoffMs = 3000u;
   uint32_t lastPushMs = 0;
 
   for (;;) {
+    if (otaInProgress || canMaintenanceActive()) {
+      ultraAmbParkForOta();
+      vTaskDelay(pdMS_TO_TICKS(100));
+      continue;
+    }
+    __atomic_store_n(&uAmbOtaParked, false, __ATOMIC_RELEASE);
     const uint32_t now = (uint32_t)millis();
 
     // No scanner or shared lifecycle operations on an established GATT link.

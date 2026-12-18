@@ -121,6 +121,7 @@ static void eapNrReapplyModeOnModeChange(uint8_t mode) {
 }
 
 static void eapNrServicePersistInLoop() {
+  if (canMaintenanceActive()) return;
   if (eapNrPersistPending && !eapNrPersisted) {
     eapNrPersistFrame();
   }

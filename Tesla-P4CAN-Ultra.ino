@@ -79,7 +79,7 @@
 #include "text_format_arduino.h"
 #include "json_writer_arduino.h"
 
-#define FW_VERSION "v3.48.2-Ultra"
+#define FW_VERSION "v3.48.3-Ultra"
 
 #include "continuous_ap_fsm_pure.h"
 #include "p4can_core_state.h"
@@ -329,7 +329,7 @@ void setup() {
     if (!p4NetworkPrepare())
       Serial.println("[P4-CAN WiFi] HOSTED_PINS_FAILED: WiFi/BLE initialization blocked");
     wifiApBootStart();
-    const BaseType_t retWeb = xTaskCreatePinnedToCore(webTask, "web", 8192, nullptr, 1, &webTaskHandle, 0);
+    const BaseType_t retWeb = xTaskCreatePinnedToCore(webTask, "web", 12288, nullptr, 1, &webTaskHandle, 0);
     if (retWeb != pdPASS) restartP4CanSafely();
     return;
   }
@@ -380,7 +380,7 @@ void setup() {
   if (!p4NetworkPrepare())
     Serial.println("[P4-CAN WiFi] HOSTED_PINS_FAILED: WiFi/BLE initialization blocked");
   wifiApBootStart();
-  BaseType_t retWeb = xTaskCreatePinnedToCore(webTask, "web", 8192, nullptr, 1, &webTaskHandle, 0);
+  BaseType_t retWeb = xTaskCreatePinnedToCore(webTask, "web", 12288, nullptr, 1, &webTaskHandle, 0);
   if (retWeb != pdPASS) {
     P4CAN_SERIAL_PRINTF("Web task creation failed: %d\n", retWeb);
     restartP4CanSafely();
@@ -407,10 +407,13 @@ void setup() {
 }
 
 void loop() {
-  ultraBoardDiagTick();
-  eapNrServicePersistInLoop();
-  ultraDragSavePbIfDirty();
-  webServerWatchdogTick();
+  otaFailsafeRebootTick();
+  if (!otaInProgress && !canMaintenanceActive()) {
+    ultraBoardDiagTick();
+    eapNrServicePersistInLoop();
+    ultraDragSavePbIfDirty();
+    webServerWatchdogTick();
+  }
 #if P4CAN_SERIAL_DIAGNOSTICS
   static unsigned long lastBeatLog = 0;
   static uint32_t loopBeat = 0;

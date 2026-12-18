@@ -2392,6 +2392,7 @@ static bool wifiApPersistConfig(const String &ssid, const String &password) {
 static bool wifiApStartOnce(const String &ssid, const String &password) {
   for (uint8_t attempt = 0; attempt < 3; attempt++) {
     if (p4NetworkStartAp(ssid.c_str(), password.c_str())) {
+      WiFi.setSleep(false);
       wifiApActiveSsid = ssid;
       wifiApActivePassword = password;
       return true;
@@ -2842,6 +2843,48 @@ static void httpOtaStatus() {
     server.send(200, "application/json", otaStatusJson());
 }
 
+static volatile uint32_t otaLastProgressMs = 0u;
+static volatile uint32_t otaFailRebootAtMs = 0u;
+static uint32_t otaWriteChunks = 0u;
+static constexpr uint32_t OTA_FAIL_AUTO_REBOOT_GRACE_MS = 8000u;
+static constexpr uint32_t OTA_STALL_AUTO_REBOOT_MS      = 45000u;
+
+static void otaArmFailReboot() {
+    if (!canMaintenanceActive()) return;
+    const uint32_t due = ((uint32_t)millis() + OTA_FAIL_AUTO_REBOOT_GRACE_MS) | 1u;
+    __atomic_store_n(&otaFailRebootAtMs, due, __ATOMIC_RELEASE);
+}
+
+static void otaWaitBleQuiesceForOta(uint32_t maxWaitMs = 1200u) {
+    const uint32_t started = (uint32_t)millis();
+    while ((uint32_t)((uint32_t)millis() - started) < maxWaitMs) {
+        const bool ambParked = !uAmbTaskHandle || __atomic_load_n(&uAmbOtaParked, __ATOMIC_ACQUIRE);
+        const bool s3Parked  = !s3xyTaskHandle || __atomic_load_n(&s3xyOtaParked, __ATOMIC_ACQUIRE);
+        if (ambParked && s3Parked) break;
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+}
+
+static void otaFailsafeRebootTick() {
+    const uint32_t now = (uint32_t)millis();
+    if (otaInProgress) {
+        if (__atomic_load_n(&canMaintenanceStopped, __ATOMIC_ACQUIRE)) {
+            const uint32_t lastMs = __atomic_load_n(&otaLastProgressMs, __ATOMIC_ACQUIRE);
+            if (lastMs != 0u && (uint32_t)(now - lastMs) >= OTA_STALL_AUTO_REBOOT_MS) {
+                P4CAN_SERIAL_PRINTLN("[OTA] Stalled >45s after CAN maintenance stop -> auto-reboot");
+                ESP.restart();
+            }
+        }
+        return;
+    }
+    const uint32_t due = __atomic_load_n(&otaFailRebootAtMs, __ATOMIC_ACQUIRE);
+    if (due != 0u && canMaintenanceActive() && (int32_t)(now - due) >= 0) {
+        __atomic_store_n(&otaFailRebootAtMs, 0u, __ATOMIC_RELEASE);
+        P4CAN_SERIAL_PRINTLN("[OTA] Post-failure recovery grace elapsed -> auto-reboot");
+        restartP4CanSafely();
+    }
+}
+
 static void httpOtaUpload() {
     HTTPUpload &up = server.upload();
 
@@ -2849,6 +2892,9 @@ static void httpOtaUpload() {
         // WebServer resets this client to 5 s before parsing. Set the payload
         // read's idle timeout here, without changing other HTTP requests.
         server.client().setTimeout(30000);
+        __atomic_store_n(&otaFailRebootAtMs, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&otaLastProgressMs, (uint32_t)millis(), __ATOMIC_RELEASE);
+        otaWriteChunks = 0u;
         ++otaAttempt;
         otaUploadEnded = false;
         otaInProgress = true;
@@ -2863,33 +2909,51 @@ static void httpOtaUpload() {
 
         if (!prepareCanForMaintenance()) {
             otaRecordFailure("maintenance", "CAN stop not confirmed; OTA refused. Reboot required.", 0);
+            otaArmFailReboot();
             return;
         }
+        // Quiesce concurrent BLE traffic (ambient light / S3XY) so ESP-Hosted
+        // C5/C6 2.4 GHz radio and SDIO queues are dedicated to the OTA upload.
+        otaWaitBleQuiesceForOta(1200u);
+        __atomic_store_n(&otaLastProgressMs, (uint32_t)millis(), __ATOMIC_RELEASE);
         if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
             otaRecordFailure("begin", Update.getError() ? Update.errorString() : "Update begin failed without an error code", Update.getError());
+            otaArmFailReboot();
             P4CAN_SERIAL_PRINTF("[OTA] begin() failed: %s\n", otaErrMsg);
         }
     } else if (up.status == UPLOAD_FILE_WRITE) {
         otaBytes += up.currentSize; // Received payload, including failed writes.
+        __atomic_store_n(&otaLastProgressMs, (uint32_t)millis(), __ATOMIC_RELEASE);
         if (!otaError) {
             otaStage = "write";
             if (Update.write(up.buf, up.currentSize) != up.currentSize) {
                 otaRecordFailure("write", Update.errorString(), Update.getError());
                 Update.abort();
+                otaArmFailReboot();
                 P4CAN_SERIAL_PRINTF("[OTA] write() failed: %s\n", otaErrMsg);
+            } else if ((++otaWriteChunks & 1u) == 0u) {
+                // Cooperative yield every ~2.8 KB (across each 4 KB flash write
+                // and 64 KB block erase) so Core 0 IDLE WDT and ESP-Hosted SDIO
+                // / lwIP flow control stay responsive during the 1.7 MB stream.
+                vTaskDelay(1);
             }
         }
     } else if (up.status == UPLOAD_FILE_END) {
         otaUploadEnded = true;
+        __atomic_store_n(&otaLastProgressMs, (uint32_t)millis(), __ATOMIC_RELEASE);
         if (!otaError && Update.end(true)) {
             otaSuccess = true;
             otaStage   = "complete";
             otaTotal   = otaBytes;
+            __atomic_store_n(&otaFailRebootAtMs, 0u, __ATOMIC_RELEASE);
             P4CAN_SERIAL_PRINTF("[OTA] Success: %u bytes\n", up.totalSize);
         } else if (!otaError) {
             otaRecordFailure("end", Update.errorString(), Update.getError());
             Update.abort();
+            otaArmFailReboot();
             P4CAN_SERIAL_PRINTF("[OTA] end() failed: %s\n", otaErrMsg);
+        } else {
+            otaArmFailReboot();
         }
         otaInProgress = false;
     } else if (up.status == UPLOAD_FILE_ABORTED) {
@@ -2904,6 +2968,7 @@ static void httpOtaUpload() {
                              priorError ? priorError : Update.getError());
         }
         otaInProgress = false;
+        otaArmFailReboot();
         P4CAN_SERIAL_PRINTLN("[OTA] Aborted");
     }
 }
@@ -7336,7 +7401,8 @@ static void webTask(void *arg) {
 
   for (;;) {
     server.handleClient();
-    ultraWifiSleepTick();
+    otaFailsafeRebootTick();
+    if (!otaInProgress) ultraWifiSleepTick();
     p4R79TimingDriverPoll();
     researchCaptureService();
     preheatSettingsService();

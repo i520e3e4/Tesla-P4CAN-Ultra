@@ -302,6 +302,7 @@ static volatile bool s3xyBluetoothEnabled = false;
 static S3xyCommandRequest s3xyCommand = {};
 static TaskHandle_t s3xyTaskHandle = nullptr;
 static TaskHandle_t s3xyActionTaskHandle=nullptr;
+static volatile bool s3xyOtaParked = false;
 static volatile bool s3xyBleInitialized = false;
 static volatile bool s3xyRuntimeStopRequested = false;
 static volatile bool s3xyRuntimeStopping = false;
@@ -3265,6 +3266,12 @@ static void s3xyMapperTask(void *arg) {
     s3xyActionTaskHandle=nullptr; // low-memory fallback still drains commands
   (void)arg;
   for (;;) {
+    if (canMaintenanceActive()) {
+      __atomic_store_n(&s3xyOtaParked, true, __ATOMIC_RELEASE);
+      vTaskDelay(pdMS_TO_TICKS(100));
+      continue;
+    }
+    __atomic_store_n(&s3xyOtaParked, false, __ATOMIC_RELEASE);
     // Do not reuse/delete SDK scan objects until their host callbacks have drained.
     if (p4BleHostDrainIsPending()) {
       vTaskDelay(pdMS_TO_TICKS(10));

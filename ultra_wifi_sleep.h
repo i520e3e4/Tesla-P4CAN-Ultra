@@ -61,6 +61,7 @@ static bool ultraWifiSleepNow() {
 }
 
 static void ultraWifiSleepTick() {
+  if (canMaintenanceActive()) return;
   if (!uWifiSleepEnabled || uWifiAsleep || !p4NetworkApStarted) return;
   const uint32_t now = (uint32_t)millis();
   if (WiFi.softAPgetStationNum() > 0) {
