@@ -935,6 +935,117 @@ body.p4-2027 .globaltop .live:before{transition:none}
  .aPins{margin-top:1px}
  body.p4-2027 .aPins button{gap:5px}
 }
+/* Foldable unfolded / Duo / tablet / wide-screen responsive layout.
+   Keeps narrow phones (< 540px) 100% pixel-identical. */
+@media(min-width:540px){
+ :root{--aWideMax:min(920px,100%)}
+ body.p4-2027 .app,
+ body.p4-2027 .page,
+ body.p4-2027 .page[data-page="lab"],
+ body.p4-2027 .globaltop,
+ body.p4-2027 #bottomNav,
+ body.p4-2027 .setupInner{max-width:var(--aWideMax);width:var(--aWideMax)}
+ body.p4-2027 .panelin,
+ body.p4-2027 #panelBatteryPreheat .panelin{max-width:min(760px,100%);width:100%}
+ #aSheet{max-width:min(640px,100%)}
+}
+@media(min-width:640px){
+ :root{--aPad:22px}
+ body.p4-2027 .globaltop{background:var(--aBase);border-bottom:1px solid var(--aLine)}
+ body.p4-2027 .page[data-page="home"]{
+  background:var(--aBase);
+  padding:calc(var(--aTop) + 18px + env(safe-area-inset-top)) var(--aPad) calc(var(--aBottom) + 24px + env(safe-area-inset-bottom));
+ }
+ body.p4-2027 .page[data-page="home"].active{
+  display:grid;
+  grid-template-columns:minmax(0,1.06fr) minmax(0,1fr);
+  gap:18px;
+  align-content:start;
+  align-items:stretch;
+ }
+ body.p4-2027 .page[data-page="home"] .aCar{
+  border-radius:26px;
+  padding:22px 22px 20px;
+  border:1px solid var(--aLine);
+  display:flex;
+  flex-direction:column;
+  justify-content:space-between;
+  gap:20px;
+ }
+ body.p4-2027 .page[data-page="home"] .driveSpeed strong{font-size:clamp(54px,7.2vw,74px)}
+ body.p4-2027 .page[data-page="home"] .aDeck{
+  margin-top:0;
+  border-radius:26px;
+  padding:18px 20px 20px;
+  border:1px solid var(--aLine);
+  display:flex;
+  flex-direction:column;
+  justify-content:flex-start;
+ }
+ body.p4-2027 .page[data-page="home"] .heatCard{margin:0 0 14px}
+ body.p4-2027 .page[data-page="home"] .aPins{
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  margin:10px 0 0;
+  gap:10px;
+ }
+ body.p4-2027 .page[data-page="home"] .aPins button{
+  flex-direction:row;
+  justify-content:flex-start;
+  text-align:left;
+  gap:10px;
+  padding:10px 12px;
+  border-radius:16px;
+  background:var(--aSoft);
+ }
+ body.p4-2027 .page[data-page="home"] .aPins button span{width:40px;height:40px;border-radius:12px;flex:0 0 auto}
+ body.p4-2027 .page[data-page="home"] .aPins button b{font-size:13px;line-height:1.25}
+ body.p4-2027 .page[data-page="features"] .aRows:not([hidden]){
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:10px;
+  padding:0;
+  background:transparent;
+  border-radius:0;
+ }
+ body.p4-2027 .page[data-page="features"] .aRows>.listrow{
+  background:var(--aPanel);
+  border:1px solid var(--aLine);
+  border-radius:16px;
+  padding:14px 16px;
+  min-height:68px;
+ }
+ body.p4-2027 .page[data-page="features"] .aRows>.listrow+.listrow{border-top:1px solid var(--aLine)}
+ body.p4-2027 .page[data-page="diagnose"] .aLinks{grid-template-columns:repeat(4,minmax(0,1fr))}
+ body.p4-2027 #bottomNav{
+  border-left:1px solid var(--aLine);
+  border-right:1px solid var(--aLine);
+  border-radius:20px 20px 0 0;
+  padding-inline:24px;
+ }
+}
+@media(min-width:640px) and (max-height:560px){
+ :root{--aTop:44px;--aBottom:50px;--aPad:14px}
+ body.p4-2027 .page[data-page="home"]{
+  padding-top:calc(var(--aTop) + 8px + env(safe-area-inset-top));
+  padding-bottom:calc(var(--aBottom) + 10px + env(safe-area-inset-bottom));
+ }
+ body.p4-2027 .page[data-page="home"].active{gap:10px}
+ body.p4-2027 .page[data-page="home"] .aCar{padding:12px 14px;gap:8px;border-radius:20px}
+ body.p4-2027 .page[data-page="home"] .driveGrid{min-height:82px}
+ body.p4-2027 .page[data-page="home"] .driveSpeed strong{font-size:48px}
+ body.p4-2027 .page[data-page="home"] .aDeck{padding:10px 12px;border-radius:20px}
+ body.p4-2027 .page[data-page="home"] .heatCard{margin:0 0 6px;padding:8px 11px;border-radius:15px}
+ body.p4-2027 .page[data-page="home"] .heatTitle{min-height:34px}
+ body.p4-2027 .page[data-page="home"] #heatAction{min-height:34px;font-size:12.5px}
+ body.p4-2027 .page[data-page="home"] .heatParams{margin-top:4px}
+ body.p4-2027 .page[data-page="home"] .heatParams strong{font-size:19px}
+ body.p4-2027 .page[data-page="home"] .aLine h2{font-size:14px}
+ body.p4-2027 .page[data-page="home"] .aAction{min-height:28px;font-size:12px}
+ body.p4-2027 .page[data-page="home"] .aPins{gap:6px;margin-top:4px}
+ body.p4-2027 .page[data-page="home"] .aPins button{padding:5px 8px;gap:7px;border-radius:12px}
+ body.p4-2027 .page[data-page="home"] .aPins button span{width:28px;height:28px;border-radius:8px}
+ body.p4-2027 .page[data-page="home"] .aPins button b{font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+}
 </style>
 <style id="demo-controls-style">#t2PreviewControls{position:fixed;z-index:70;top:70px;left:calc(50% + 274px);width:230px;padding:18px;border:1px solid #d8d8d6;border-radius:22px;background:#f8f8f6;color:#222226;box-shadow:0 14px 32px rgba(0,0,0,.09);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
 #t2PreviewControls *{box-sizing:border-box}

@@ -9,7 +9,8 @@ static void ultraResetForCanRecovery() {
   uApDasMs=uApSlotMs=uApParkConfirmMs=0;
   uApLastReason=UAP_REASON_NONE;
   uApMotionSeen=false; uApSessionTxOk=0;
-  uApMayHaveStarted=uApAbortAccepted=false; uApMotionStartMs=0;
+  uApMayHaveStarted=uApAbortAccepted=uApSawParkedClear=false; uApMotionStartMs=0;
+  uApRestoreRemain=0; uApRestoreNextMs=0;
   uApActiveDir=0;uApLastErr=0;
   for(auto &c:uApStock293)c={};
   for(auto &c:uApStock3a1)c={};

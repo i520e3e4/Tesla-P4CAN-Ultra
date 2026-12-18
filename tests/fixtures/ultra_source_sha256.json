@@ -1,8 +1,8 @@
 {
-  "version": "v3.48.1-Ultra-rc2",
+  "version": "v3.48.1-Ultra",
   "parent": "3fa1004137e022a78802420d0769e208669da374",
   "files": {
-    "@sketch": "e64105299c7cb158759609ba4fe96f62c04cb612b96230d9b681454b7db7d233",
+    "@sketch": "4fc9b6ab0cf8ecebceb6fe864add62bfb2ae309a1396aad7ed4d996c7723e2ab",
     "auto_blinker_pure.h": "3ab9e31d08d10774ba297b6ca375b574732f2a5b84ad1a1368e930067c04a611",
     "can_core.h": "b7bcb4bbca0bb30efbbd0c9cf5bbfc08036656561840a3d7016c9702f3364100",
     "can_research_capture.h": "ff021185a286c6d6c465c010b057c1cc033bfc36f2390106be2976f7b69de53e",
@@ -16,7 +16,7 @@
     "vehicle_logic.h": "0e80d972e1ce1b03c61beb5fd1472683f5fceea81955ddbfac10cf7b5d4c1615",
     "web_api.h": "cfac528fb08affb808c8d770e2eb108dd61334169151694310a7a8d9c0cc078e"
   },
-  "previousVersion": "v3.48.1-Ultra-rc1",
+  "previousVersion": "v3.48.1-Ultra-rc2",
   "previousDigests": {
     "@sketch": "9d21259c331318f605bbd4a7388a66ddc1d56d7e4ed6c2fcf69bb456144e7ad8",
     "can_runtime.h": "902977c5c1b1d054f486330738fc981765dcdff16c16161da411218e1b2b1b79",

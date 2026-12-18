@@ -35,27 +35,47 @@ static void sample(bool ready=true,int gear=4,bool parked=false) {
 }
 int main(){
  String err;
+ // 1. 0x39B DAS_status2 must NEVER corrupt 0x399 DAS_status autopark flags
+ uint8_t d399[8]={0,0,0,0x01,0,0,0,0}; // ready=1, parked=0, waitBrake=0
+ uint8_t d39b[8]={0,0,0,0x06,0,0,0,0}; // unrelated DAS_status2 bits
+ ultraAwayParkObserve(P4_CHASSIS,0x399,8,d399,tmMs);
+ ultraAwayParkObserve(P4_CHASSIS,0x39B,8,d39b,tmMs);
+ assert(uApDasReady && !uApDasParked && !uApDasWaitBrake);
+
+ // 2. Master switch enables seat/belt/door sim immediately (driver can exit before motion)
  sample(false);ultraAwayParkSetEnabled(true);
+ assert(uApSimActiveLocked());
  assert(ultraAwayParkBegin(err));
- assert(!uApSimActiveLocked());
- uApDasReady=true;uApDasWaitBrake=true;ultraAwayParkTick();
  assert(uApPhase==UAP_ARMED && !countTx);
- uApDasWaitBrake=false;uApSlotType=3;ultraAwayParkTick();
- assert(uApPhase==UAP_BEGIN && uApActiveDir==4);
+ // 3. 0x24E is optional (Vision Autopark) & waitBrake does NOT block ready transition; code=12 when stock dir=0
+ uApSlotMs=0;uApSlotType=0xFF;uApDasReady=true;uApDasWaitBrake=true;ultraAwayParkTick();
+ assert(uApPhase==UAP_BEGIN && uApActiveDir==0);
+ // Drive mode interlock while away-park active
  ultraDriveSetModes(1,-1,-1,-1);
  assert(!uSlipStartOn);
- tmMs+=50;sample();ultraAwayParkTick();
- assert(uApPhase==UAP_FAULT && uApLastReason==UAP_REASON_FEEDBACK && !countTx);
- assert(ultraAwayParkBegin(err));
- for(int i=0;i<100;i++){tmMs+=50;sample();ultraAwayParkTick();}
- assert(uApPhase!=UAP_PARKING && uApLastReason==UAP_REASON_TX_STALL);
- assert(!uApSessionTxOk);
- rc=0;sample();assert(ultraAwayParkBegin(err));
- tmMs+=50;sample();ultraAwayParkTick();
- assert(uApSessionTxOk>0);
+ // 4. TX stall triggers FAULT when controller refuses TX
  rc=2;
  for(int i=0;i<50;i++){tmMs+=50;sample();ultraAwayParkTick();}
- assert(uApLastReason==UAP_REASON_TX_STALL);
+ assert(uApPhase==UAP_FAULT && uApLastReason==UAP_REASON_TX_STALL);
+ assert(!uApSessionTxOk);
+ // 5. Healthy TX promotes BEGIN -> PARKING even if DAS_autoparkReady drops 1->0 or gear shifts through N
+ rc=0;sample();assert(ultraAwayParkBegin(err));
+ assert(uApSessionTxOk>0 && uApPhase==UAP_BEGIN);
+ for(int i=0;i<35;i++){tmMs+=50;sample(false,3,false);ultraAwayParkTick();}
+ assert(uApPhase==UAP_PARKING && uApSimActiveLocked());
+ // 6. Vehicle 0x399 parked=1 completes cleanly -> DONE, stops sim, schedules 3-pass restore
+ sample(false,1,true);ultraAwayParkTick();
+ assert(uApPhase==UAP_DONE && !uApSimActiveLocked() && uApRestoreRemain==3);
+ // 7. Abort while BUSY retries until accepted
+ ultraAwayParkSetEnabled(true);sample();assert(ultraAwayParkBegin(err));
+ assert(uApPhase==UAP_BEGIN);
+ int prev=countTx;
+ held=true;assert(!ultraAwayParkSetEnabled(false));held=false;
+ assert(uApLastErr!=0 && uApPhase==UAP_ABORTING && !uApEnabled);
+ tmMs+=50;sample();ultraAwayParkTick();
+ assert(uApPhase==UAP_IDLE && countTx==prev+1 && uApLastErr==0);
+ // 8. Drive mode & Kickdown checks remain intact
+ ultraResetForCanRecovery();
  gateParked=false;ultraDriveSetModes(-1,-1,1,-1);
  assert(!uEspOffOn);
  uKdActive=uKdEnabled=true;uKdPreemptLeft=2;u334TplMs=tmMs;u334TplDlc=8;
@@ -63,57 +83,11 @@ int main(){
  gateSummoning=true;tmMs+=25;ultraDriveTick();gateSummoning=false;assert(!countTx);
  uKdActive=true;uKdGear=4;uint8_t g[8]={};g[2]=32;g[4]=255;
  ultraDriveObserve(P4_BODY,0x118,8,g,1,tmMs);assert(!uKdActive&&uKdGear!=4);
- sample();rc=0;assert(ultraAwayParkBegin(err));ultraAwayParkTick();
- assert(uApSessionTxOk && uApPhase==UAP_BEGIN);
- auto move=[](){
-   tmMs+=50;sample();
-   uint8_t v[8]={0,0x80,0x20};
-   ultraDriveObserve(P4_BODY,0x257,8,v,1,tmMs);ultraAwayParkTick();
- };
- move();assert(uApPhase==UAP_BEGIN && !uApSimActiveLocked());
- move();assert(uApPhase==UAP_PARKING);
- gateParked=true;
- for(int i=0;i<15;i++)move();
- assert(uApPhase==UAP_PARKING);
- for(int i=0;i<15;i++){tmMs+=50;sample(false,1,true);ultraAwayParkTick();}
- assert(uApPhase==UAP_DONE);
- sample();assert(ultraAwayParkBegin(err));ultraAwayParkTick();move();
- tmMs+=700;uApStock293[0].ms=tmMs;ultraAwayParkTick();
- assert(uApPhase==UAP_FAULT && !uApSimActiveLocked());
- // Aborting a never-launched, timed out session must not generate a vehicle request.
+ // 9. Aborting a never-launched, timed-out session must not generate 0x293 abort
  ultraResetForCanRecovery();countTx=0;
  sample(false);ultraAwayParkSetEnabled(true);assert(ultraAwayParkBegin(err));
  tmMs+=30001;sample(false);ultraAwayParkTick();assert(uApPhase==UAP_FAULT);
  ultraAwayParkAbort();assert(!countTx);
- sample();assert(ultraAwayParkBegin(err));ultraAwayParkTick();
- for(int n=0;n<6;n++){
-   tmMs+=50;sample();uint8_t noise[8]={0,0x50,0x1f};
-   ultraDriveObserve(0,0x257,8,noise,1,tmMs);ultraAwayParkTick();
-   assert(uApPhase!=UAP_PARKING && !uApSimActiveLocked());
- }
- move();move();assert(uApPhase==UAP_PARKING);
- tmMs+=50;sample(false,3);uApDasWaitBrake=true;int prev=countTx;
- assert(!uApSimActiveLocked());ultraAwayParkTick();assert(uApPhase==UAP_FAULT && countTx==prev);
- uApDasWaitBrake=false;ultraAwayParkSetEnabled(false);
- ultraAwayParkSetEnabled(true);sample();assert(ultraAwayParkBegin(err));ultraAwayParkTick();
- move();move();assert(uApPhase==UAP_PARKING);
- tmMs+=50;sample(true,1,false);prev=countTx;ultraAwayParkTick();
- assert(!uApSimActiveLocked() && countTx==prev && uApPhase!=UAP_DONE);
- held=true;assert(!ultraAwayParkSetEnabled(false));held=false;
- assert(uApLastErr!=0 && uApPhase==UAP_ABORTING && !uApEnabled);
- tmMs+=50;sample();ultraAwayParkTick();
- assert(uApPhase==UAP_IDLE && countTx==prev+1 && uApLastErr==0);
- // Return to P after just one real movement observation. Do not resend
- // while waiting for feedback, including on each new stock packet.
- ultraAwayParkSetEnabled(true);sample();assert(ultraAwayParkBegin(err));
- ultraAwayParkTick();move();prev=countTx;
- for (int i=0;i<80;++i) {
-   tmMs+=50;sample(true,1,false);
-   uint8_t control[8]={};control[7]=teslaAdditiveChecksumPure(0x293,control);
-   ultraAwayParkObserve(0,0x293,8,control,tmMs);
-   ultraAwayParkTick();
- }
- assert(countTx==prev && !uApSimActiveLocked() && uApPhase!=UAP_DONE);
  ultraResetForCanRecovery();
  yl=true;uint8_t stopped[8]={0,0x40,0x1f};ultraDriveObserve(P4_PARTY,0x257,8,stopped,1,tmMs);
  uint8_t parked[8]={};parked[2]=32;

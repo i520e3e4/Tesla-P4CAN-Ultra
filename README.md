@@ -3,13 +3,13 @@
 > **Freedom404** · Developer: **lipanlp**
 > 基于 **ESP32-P4 + 3× SN65HVD230（原生三路 TWAI CAN）** 的特斯拉车控、行车仪表与辅助驾驶增强固件。
 
-当前版本：**`v3.48.1-Ultra-rc2`**　｜　[更新日志 (CHANGELOG)](CHANGELOG.md) · [中文离线演示](zh-CN/dashboard_demo.zh-CN.html) · [Releases 下载](https://github.com/lipanlp/Tesla-P4CAN-Ultra/releases)
+当前版本：**`v3.48.1-Ultra`**　｜　[更新日志 (CHANGELOG)](CHANGELOG.md) · [中文离线演示](zh-CN/dashboard_demo.zh-CN.html) · [Releases 下载](https://github.com/lipanlp/Tesla-P4CAN-Ultra/releases)
 
 ---
 
 ## 界面预览
 
-全新重构的中文界面支持**浅色 / 深色自动跟随**，采用 **首页 · 功能 · 车况 · 设置** 四栏结构与全局模糊搜索，手机打开即用：
+全新重构的中文界面支持**浅色 / 深色自动跟随**，并全面适配**竖屏手机 / 折叠屏展开双栏座舱 / 横屏宽屏**，采用 **首页 · 功能 · 车况 · 设置** 四栏结构与全局模糊搜索：
 
 | 首页（深色模式） | 首页（浅色模式） | 电池健康体检（双环只读） |
 | :---: | :---: | :---: |
@@ -18,6 +18,12 @@
 | 智能联动氛围灯 | 全部功能（分类 + 搜索） | 车况与三路 CAN 诊断 |
 | :---: | :---: | :---: |
 | <img src="docs/screenshots/ambient-light.png" width="240" alt="智能联动氛围灯"> | <img src="docs/screenshots/features-light.png" width="240" alt="全部功能分类"> | <img src="docs/screenshots/diagnose-light.png" width="240" alt="车况与三路 CAN 诊断"> |
+
+**折叠屏展开 / 横屏双栏座舱视图（≥ 640px 自动展开）：**
+
+<p align="center">
+  <img src="docs/screenshots/home-fold-dark.png" width="540" alt="折叠屏展开双栏座舱视图">
+</p>
 
 > 本地用浏览器直接打开 [zh-CN/dashboard_demo.zh-CN.html](zh-CN/dashboard_demo.zh-CN.html) 即可离线体验完整交互（演示使用本地模拟数据，不连接真实车辆）。
 
@@ -53,8 +59,8 @@
 ## 快速上手与固件刷写
 
 ### 1. 直接网页 OTA 升级（推荐）
-- **最新候选版（含新版中文首页 + rc2 全部修复）**：[firmware/Tesla-P4CAN-Ultra-v3.48.1-rc2-zhCN-C5-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.1-rc2-zhCN-C5-ota.bin)（适用于 **ESP32-P4 REV3.X + ESP32-C5 / 32 MB Flash**）
-- **历史稳定对照包**：[firmware/Tesla-P4CAN-Ultra-v3.48.0-zhCN-C5-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.0-zhCN-C5-ota.bin)
+- **最新正式版（含折叠屏展开双栏适配 + 离车自动泊入实车根治）**：[firmware/Tesla-P4CAN-Ultra-v3.48.1-zhCN-C5-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.1-zhCN-C5-ota.bin)（适用于 **ESP32-P4 REV3.X + ESP32-C5 / 32 MB Flash**）
+- **历史对照包**：[firmware/Tesla-P4CAN-Ultra-v3.48.0-zhCN-C5-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.0-zhCN-C5-ota.bin)
 - **刷写步骤**：
   1. 车辆挂 P 挡，手机连接模块默认热点 `P4-CAN-XXXX`；
   2. 浏览器访问 `http://192.168.4.1`；

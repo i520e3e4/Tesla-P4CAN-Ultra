@@ -5,6 +5,32 @@
 
 ---
 
+## `v3.48.1-Ultra` — 2026-12-18
+
+### 中文
+- **离车自动泊入实车 5 项根因彻底修复**（`ultra_away_park.h` / `ultra_recovery.h` / `tests/ultra/runtime.cpp`）：
+  - **修复 `0x39B` 串扰覆盖 `0x399` 泊车标志**：仅解析 `0x399 DAS_status`（`ready / parked / waitBrake`），彻底移除误将 `0x39B DAS_status2` 字节 3 写入同一标志位导致的 20 Hz 抖动与瞬退故障；
+  - **修复离座/安全带/关门模拟生效时机**：开启离车泊入总开关后即允许紧跟原厂帧回发 `0x30A / 0x3A1 / 0x3C2 / 0x102 / 0x2E1` 伪装帧（不再死等车辆先移动 50 ms），完整支持「车机点开始 + 解安全带下车走人」与「下车后手机点发起」两种实车流程；
+  - **兼容纯视觉自动泊车**：解除对旧版超声波 `0x24E` 车位报文的硬阻断，原厂 `0x293` 高 4 位为 0 时统一发送实车验证开始码 `12`；
+  - **移除泊车中误报故障**：进入 `BEGIN / PARKING` 后不再因 `DAS_autoparkReady` 从 `1→0`、`waitBrake` 变化或自动换挡短暂经过 `N` 挡而中断；
+  - **恢复非阻塞 3 轮递增滚码原厂回放**：泊入完成（`0x399 parked=1`）、中止或关总开关后自动停止伪装并回放原厂帧，保障离车自动锁车与锁车闭窗。
+- **折叠屏展开（Duo / Fold）与横屏双栏响应式适配**（`zh-CN/dashboard_source.zh-CN.html` / `zh-CN/dashboard_demo.zh-CN.html` / `index_html.h`）：
+  - `≥ 540px` 解除 520 px 窄条限制并自适应扩展至 `min(920px, 100%)`，消除展开屏左右黑边；
+  - `≥ 640px` 首页自动切换为等高紧凑双栏座舱卡片（左侧行车仪表 + 辅助驾驶，右侧电池预热 + 2×2 快捷入口），功能页自动切换双栏卡片网格，短横屏（如 `844×390`）零裁切防遮挡；`< 540px` 竖屏手机 100% 保持原样。
+
+### English
+- **Walk-Away Autopark 5 Real-Vehicle Root-Cause Fixes** (`ultra_away_park.h`, `ultra_recovery.h`, `tests/ultra/runtime.cpp`):
+  - **Isolated `0x399` Decoding**: Stopped `0x39B` (`DAS_status2`) from overwriting `0x399` (`DAS_status`) autopark flags (`ready / parked / waitBrake`) at 20 Hz;
+  - **Fixed Seat/Belt/Door Simulation Gating**: Enabled follow-echo spoofing (`0x30A / 0x3A1 / 0x3C2 / 0x102 / 0x2E1`) immediately when the master toggle is ON (instead of waiting until after vehicle motion), supporting both touchscreen-Start walk-away and phone-triggered Start;
+  - **Tesla Vision Autopark Compatibility**: Removed hard blocking on legacy USS `0x24E` slot frames and restored proven `0x293` start code `12` when stock direction nibble is `0`;
+  - **Eliminated False Mid-Maneuver Faults**: Prevented premature `UAP_FAULT` when `DAS_autoparkReady` transitions `1→0` or autopark shifts briefly through `N`;
+  - **Restored Non-Blocking 3-Pass Stock Replay**: Cleanly replays stock seat/belt/door frames with advancing counters on `DONE`, `ABORT`, or toggle OFF so Walk-Away Lock engages reliably.
+- **Foldable Unfolded (Duo / Fold) & Landscape Responsive Layout** (`zh-CN/dashboard_source.zh-CN.html`, `zh-CN/dashboard_demo.zh-CN.html`, `index_html.h`):
+  - Expanded shell container smoothly up to `920px` at `>= 540px` to eliminate narrow-column sidebars on unfolded screens;
+  - Added compact 2-column cockpit Home grid, 2-column Features tile grid, and short-landscape (`max-height: 560px`) anti-clipping tuning at `>= 640px` while keeping narrow phones (`< 540px`) pixel-identical.
+
+---
+
 ## `v3.48.1-Ultra-rc2` — 2026-12-18
 
 ### 中文
