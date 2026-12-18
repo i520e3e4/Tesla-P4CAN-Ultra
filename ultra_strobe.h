@@ -321,9 +321,8 @@ static void ultraStrobeTick() {
 
   if (!sendNow) return;
   if (!canTxBarrierMutex || xSemaphoreTake(canTxBarrierMutex, 0) != pdTRUE) return;
-  const uint32_t epoch = canTxEpochSnapshot();
   if (!canTxAdministrativeHold && !canUsbPassive() && p4CanAllRunning() &&
-      epoch != 0u && epoch == canTxBarrierState.epoch &&
+      canTxBarrierState.epoch != 0u &&
       (P4_BODY != p4CanBusB() || twaiNonSummonAdmissionOpen())) {
     CanFrame out = {};
     out.bus = P4_BODY;

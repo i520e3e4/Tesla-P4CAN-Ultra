@@ -388,6 +388,7 @@ static void p4CanDrainExtra() {
     ultraStrobeObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdMs);
     ultraHudDragObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdMs);
     ultraWinkWiperObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdEpoch,fsdMs);
+    ultraAwayParkObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdMs);
     ultraInspObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdMs);
     if (p4CanOnline[p4CanBusExtra()]) p4CanExtraFresh = true;
     researchCaptureObserve(RESEARCH_CAPTURE_BUS_EXTRA, frame.can_id, frame.can_dlc, frame.data);
@@ -531,6 +532,7 @@ static void canTaskNativeA(void* arg) {
         ultraStrobeObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,prefetchedRxMs[bi]);
         ultraHudDragObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,prefetchedRxMs[bi]);
         ultraWinkWiperObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,countryRxEpoch,prefetchedRxMs[bi]);
+        ultraAwayParkObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,prefetchedRxMs[bi]);
         ultraInspObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,prefetchedRxMs[bi]);
         fsdSettingsObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,countryRxEpoch,prefetchedRxMs[bi]);
         fsdSettingsExtra(rxf,countryRxEpoch,prefetchedRxMs[bi]);
@@ -746,6 +748,7 @@ static void canTaskTwai(void* arg) {
       if(!f.extd && !f.rtr) ultraStrobeObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);
       if(!f.extd && !f.rtr) ultraHudDragObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);
       if(!f.extd && !f.rtr) ultraWinkWiperObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
+      if(!f.extd && !f.rtr) ultraAwayParkObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);
       if(!f.extd && !f.rtr) ultraInspObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);
       if(!f.extd && !f.rtr) fsdSettingsObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
       // Keep the supervisor heartbeat alive even under sustained CAN B traffic.
@@ -886,6 +889,7 @@ static void canTaskTwai(void* arg) {
     ultraDriveTick();  // Pro Kickdown immediate 20 ms preemptive 0x334 burst
     if (activeProfileIsYl()) ultraStrobeTick(); // YL maps BODY to CAN-B
     ultraWinkTick();   // Alternating Left-Right Wink Thank-You blinker sequence
+    ultraAwayParkTick(); // Walk-Away Autopark state machine & non-blocking stock restore
     p4PublishVehicleDiagnosticContext((uint32_t)millis());
     driverWindowLabServiceTick();
     preheatRuntimeTick();

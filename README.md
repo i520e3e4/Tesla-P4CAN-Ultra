@@ -1,13 +1,24 @@
-# Tesla-P4CAN-Ultra (`v3.47.0-Ultra`)
+# Tesla-P4CAN-Ultra (`v3.48.0-Ultra`)
 
 > **Freedom404** · Developer: **lipanlp**
 > 基于 ESP32-P4 + 3× SN65HVD230（原生三路 TWAI CAN）的特斯拉车控与辅助驾驶增强固件。
 
 ---
 
-## 核心功能与本版强化（v3.47.0-Ultra）
+## 核心功能与本版强化（v3.48.0-Ultra）
 
-1. **Ultra 专属强化套件（v3.47.0-Ultra · 局部唤醒防循环加固 & `0x331` 多模式策略/日志版）**
+1. **Ultra 专属强化套件（v3.48.0-Ultra · 三路互斥锁重入根治 + 离车自动泊入 + WebServer 防卡死版）**
+   - **三路核心功能非递归互斥锁重入彻底修复 + X170 常电休眠安全**（`eap_anti_restart.h` / `ultra_strobe.h` / `summon_range_unlock.h` / `service_settings.h`）：
+     - 彻底根治 `eapNrTick()`、`ultraStrobeTick()`、`sruTick()` 在持有非递归 `canTxBarrierMutex` 时重入调用 `canTxEpochSnapshot()` 导致 `epoch` 恒为 0、100% 静默拒发的根因缺陷，同时修复 **P 挡频繁热重启**、**远光爆闪失效**、**无限距离召唤 10 Hz 心跳失效** 三大核心问题；
+     - `chinaRestoreEcho()` 改为仅检查 `p4CanOnline[P4_CHASSIS]` 直发底盘 CAN，不再因 P 挡下 `P4_PARTY` 休眠而被拦截；
+     - 新增 X170 常电休眠防唤醒保护（车辆休眠时不主动注入 `0x331`）及运行中 MCU 重启（`>6 s` 断流）自动重新激活抢发窗口。
+   - **离车自动泊入（Walk-Away Autopark · 实车安全强化版）**（`ultra_away_park.h` / `can_runtime.h` / `web_api.h`）：
+     - 全新独立安全状态机（默认开机关闭、仅单次会话有效、不写 NVS），支持在车内选定自动泊车车位后点击 **「激活离车泊入」** 即可解安全带、开门下车，由车辆全自动完成泊入；
+     - 覆盖 `0x30A / 0x3A1 / 0x3C2 / 0x102 / 0x2E1` 五路车身状态帧（含自动滚码计数与 CRC 校验、多总线路由与 `0x39B` 兜底），泊入完成挂 P 挡后以**非阻塞 3 轮递增滚码回放**恢复原厂状态，确保离车自动锁车与锁车闭窗完全正常；内置 TX 失速复位、故障自动回正、漂移/越野/ESP 互斥互锁及 400 ms 快速状态轮询。
+   - **WebServer 防卡死自愈看门狗 + `ETag` 304 缓存 + 低内存熔断**（`web_api.h` / `Tesla-P4CAN-Ultra.ino`）：
+     - 基于 `WebServer` 中间件 + Core 1 `loop()` 零额外任务栈的跨核安全看门狗（`webWdgMutex` 严格序列化 `fd` 生命周期，杜绝 ABA 竞态）：对死连接/锁屏卡死超过 8–10 秒的请求自动 `shutdown(fd, SHUT_RDWR)` 破僵，完全豁免 `/update` OTA 升级并放宽 CSV 导出上限；
+     - 为主页 HTML、图标与字体启用 `ETag` + `If-None-Match` 304 协商缓存（内含 `FW_VERSION` 自动破缓存），手机回访毫秒级秒开；
+     - 重型 JSON 接口内置低堆内存 `503` 熔断保护，新增零堆分配轻量级健康诊断接口 `GET /api/system/heap`。
    - **CAN 局部唤醒与单总线静默有界恢复**（`can_core.h` / `can_runtime.h`）：彻底修复驻车/哨兵模式局部唤醒（单总线活跃而其余总线休眠）或冷启动局部唤醒时每 10 秒无限硬重启三路 TWAI 控制器的循环问题；有界重试（最多 3 次）耗尽后自动切入低扰动被动休眠等待，待全总线恢复或真实完全静默后再自动重武装。
    - **`0x331` 字节 0 四模式策略切换 + 64 条原始帧日志导出**（`service_settings.h` / `eap_anti_restart.h` / `web_api.h`）：服务模式新增 NVS 断电记忆的 `0x331` 字节 0 覆写模式选择（`0x1B 默认` / `0x12` / `低3位=3 保留Base` / `低3位=2 保留Base`），即时双回显、20 Hz 补发缓存与快速冷启动快照全程同步一致；同时被动记录最近 64 条原厂/覆写 `0x331` 帧并支持网页一键导出 CSV 排查。
    - **智能 CAN 联动蓝牙氛围灯（支持 LED BLE + LED DMX 全系）**（`ultra_ambient_ble.h`）：ESP32-P4/C5 作为 BLE 主机直连第三方 **LED BLE / XCP (`7E ... EF`)**、**LED DMX 00/01/03 (`7B FF ... BF`)** 及 **LED DMX 02/04 (`7B ... BF`)** 车载氛围灯（`0xFFE0/0xFFE1` 与 `0xFFF0/0xFFF3`），支持按设备名自动识别协议与手动切换；网页支持 1600 万色调色盘、7 大精选主题、亮度/流光模式/速度 NVS 断电记忆与一键 **「临时释放蓝牙」**；支持 **AP/NOA 冰蓝科技青、地板电赛道红/强回收翡翠绿、转向与眨眼闪绿、P 挡暖白迎宾/R 挡警戒橙、CAN 休眠自动熄灯** 五大独立实时联动。
@@ -63,7 +74,7 @@
 ## 成品固件与编译
 
 ### 直接刷入成品 OTA 固件
-* `firmware/Tesla-P4CAN-Ultra-v3.47.0-zhCN-C5-ota.bin`：适用于 **ESP32-P4 (rev v3.x) + ESP32-C5**（32MB Flash）的中文版网页 OTA 升级包。
+* `firmware/Tesla-P4CAN-Ultra-v3.48.0-zhCN-C5-ota.bin`：适用于 **ESP32-P4 (rev v3.x) + ESP32-C5**（32MB Flash）的中文版网页 OTA 升级包。
 * 刷入方式：P 挡连接模块热点 `P4-CAN-XXXX` → 浏览器访问 `http://192.168.4.1` → **`设置 → 固件更新`** → 上传 `.bin` 即可自动重启完成升级。
 
 ### 从源码编译（Arduino-ESP32 `3.3.12`）

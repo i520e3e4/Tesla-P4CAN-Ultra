@@ -3,10 +3,154 @@
 #include "can_error_diag_macros.h"
 #include <stdarg.h>
 #include <new>
+#include <sys/socket.h>
+#include <sys/select.h>
 #include "text_format_arduino.h"
 
 // WEB API / OTA / DASHBOARD SERVICE
 // Kept in the same translation unit to preserve proven runtime behavior.
+
+// ─── WebServer Anti-Hang Self-Healing Watchdog & Low-Heap Guard ─────
+// Serializes active client fd ownership between Core 0 (webTask middleware)
+// and Core 1 (loop() 1 Hz watchdog) so shutdown() can never touch a closed
+// or recycled fd (zero ABA race, zero NetworkClient cross-core access).
+static SemaphoreHandle_t webWdgMutex = nullptr;
+static int webWdgActiveFd = -1;
+static uint32_t webWdgReqStartMs = 0u;
+static bool webWdgReqIsLongExport = false;
+static uint8_t webWdgUnwritableTicks = 0u;
+static volatile uint32_t webWdgStallCount = 0u;
+static volatile uint32_t webWdgStallPeakMs = 0u;
+static volatile uint32_t webWdgLastStallMs = 0u;
+
+struct WebWdgArmGuard {
+  bool armed;
+  explicit WebWdgArmGuard(bool a) : armed(a) {}
+  ~WebWdgArmGuard() {
+    if (!armed) return;
+    SemaphoreHandle_t mtx = __atomic_load_n(&webWdgMutex, __ATOMIC_ACQUIRE);
+    if (mtx != nullptr && xSemaphoreTake(mtx, portMAX_DELAY) == pdTRUE) {
+      webWdgActiveFd = -1;
+      webWdgReqStartMs = 0u;
+      webWdgReqIsLongExport = false;
+      webWdgUnwritableTicks = 0u;
+      xSemaphoreGive(mtx);
+    }
+  }
+};
+
+static bool webServerWatchdogMiddleware(WebServer &srv, Middleware::Callback next) {
+  const String uri = srv.uri();
+  const bool exempt = (uri == "/update") || otaInProgress;
+  const bool isLongExport = uri.endsWith(".csv") || uri.endsWith(".json");
+  bool armed = false;
+  SemaphoreHandle_t mtx = __atomic_load_n(&webWdgMutex, __ATOMIC_ACQUIRE);
+  if (!exempt && mtx != nullptr) {
+    const int fd = srv.client().fd();
+    if (fd >= 0 && xSemaphoreTake(mtx, pdMS_TO_TICKS(50)) == pdTRUE) {
+      webWdgActiveFd = fd;
+      webWdgReqStartMs = millis() | 1u;
+      webWdgReqIsLongExport = isLongExport;
+      webWdgUnwritableTicks = 0u;
+      armed = true;
+      xSemaphoreGive(mtx);
+    }
+  }
+  WebWdgArmGuard guard(armed);
+  return next();
+}
+
+static void webServerWatchdogTick() {
+  if (otaInProgress) return;
+  SemaphoreHandle_t mtx = __atomic_load_n(&webWdgMutex, __ATOMIC_ACQUIRE);
+  if (mtx == nullptr) return;
+  if (xSemaphoreTake(mtx, 0) != pdTRUE) return;
+
+  const int fd = webWdgActiveFd;
+  const uint32_t startMs = webWdgReqStartMs;
+  const bool isLong = webWdgReqIsLongExport;
+  if (fd < 0 || startMs == 0u || otaInProgress) {
+    webWdgUnwritableTicks = 0u;
+    xSemaphoreGive(mtx);
+    return;
+  }
+
+  const uint32_t now = millis();
+  const uint32_t elapsed = now - startMs;
+  const uint32_t stallMs = isLong ? 12000u : 8000u;
+  const uint32_t hardMs = isLong ? 45000u : 16000u;
+  const uint8_t needTicks = isLong ? 4u : 2u;
+
+  if (elapsed >= stallMs) {
+    bool writable = false;
+    if (fd < FD_SETSIZE) {
+      fd_set wfds;
+      FD_ZERO(&wfds);
+      FD_SET(fd, &wfds);
+      struct timeval tv;
+      tv.tv_sec = 0;
+      tv.tv_usec = 0;
+      const int sel = select(fd + 1, nullptr, &wfds, nullptr, &tv);
+      writable = (sel > 0 && FD_ISSET(fd, &wfds));
+    }
+    if (!writable) {
+      if (webWdgUnwritableTicks < 255u) webWdgUnwritableTicks++;
+    } else {
+      webWdgUnwritableTicks = 0u;
+    }
+
+    if ((webWdgUnwritableTicks >= needTicks || elapsed >= hardMs) && !otaInProgress) {
+      shutdown(fd, SHUT_RDWR);
+      webWdgActiveFd = -1;
+      webWdgReqStartMs = 0u;
+      webWdgUnwritableTicks = 0u;
+      __atomic_fetch_add(&webWdgStallCount, 1u, __ATOMIC_RELAXED);
+      __atomic_store_n(&webWdgLastStallMs, now, __ATOMIC_RELAXED);
+      const uint32_t prevPeak = __atomic_load_n(&webWdgStallPeakMs, __ATOMIC_RELAXED);
+      if (elapsed > prevPeak) {
+        __atomic_store_n(&webWdgStallPeakMs, elapsed, __ATOMIC_RELAXED);
+      }
+    }
+  }
+  xSemaphoreGive(mtx);
+}
+
+static bool httpLowHeapGuard(uint32_t minFreeHeap = 24576u, uint32_t minInternalFree = 16384u) {
+  const uint32_t freeHeap = ESP.getFreeHeap();
+  const uint32_t maxAlloc = ESP.getMaxAllocHeap();
+  const uint32_t intFree = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (freeHeap < minFreeHeap || maxAlloc < (minFreeHeap / 2u) || intFree < minInternalFree) {
+    server.sendHeader("Cache-Control", "no-store");
+    server.sendHeader("Retry-After", "2");
+    server.send(503, "application/json", "{\"ok\":false,\"error\":\"low-heap\"}");
+    return true;
+  }
+  return false;
+}
+
+static void httpSystemHeap() {
+  char buf[280];
+  const uint32_t freeHeap = ESP.getFreeHeap();
+  const uint32_t minFree = ESP.getMinFreeHeap();
+  const uint32_t maxAlloc = ESP.getMaxAllocHeap();
+  const uint32_t intFree = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  const uint32_t intMin = (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  const uint32_t psramFree = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  const uint32_t uptimeS = (uint32_t)((millis() - bootTime) / 1000u);
+  const uint32_t stalls = __atomic_load_n(&webWdgStallCount, __ATOMIC_RELAXED);
+  const uint32_t stallPeak = __atomic_load_n(&webWdgStallPeakMs, __ATOMIC_RELAXED);
+  snprintf(
+    buf, sizeof(buf),
+    "{\"ok\":true,\"fw\":\"%s\",\"free\":%lu,\"min\":%lu,\"maxAlloc\":%lu,"
+    "\"intFree\":%lu,\"intMin\":%lu,\"psramFree\":%lu,\"uptimeS\":%lu,"
+    "\"webStalls\":%lu,\"webStallPeakMs\":%lu}",
+    FW_VERSION,
+    (unsigned long)freeHeap, (unsigned long)minFree, (unsigned long)maxAlloc,
+    (unsigned long)intFree, (unsigned long)intMin, (unsigned long)psramFree,
+    (unsigned long)uptimeS, (unsigned long)stalls, (unsigned long)stallPeak);
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", buf);
+}
 
 // ═══════════════════════════════════════════════════════════════
 // WEB SERVER
@@ -1220,6 +1364,8 @@ static void systemCoreWriteStatus(JsonWriterArduino &jw) {
   if (canSupervisorHandle) jw.u32("stackCanSup", (uint32_t)uxTaskGetStackHighWaterMark(canSupervisorHandle));
   if (webTaskHandle) jw.u32("stackWeb", (uint32_t)uxTaskGetStackHighWaterMark(webTaskHandle));
   if (s3xyTaskHandle) jw.u32("stackS3xy", (uint32_t)uxTaskGetStackHighWaterMark(s3xyTaskHandle));
+  jw.u32("webStalls", __atomic_load_n(&webWdgStallCount, __ATOMIC_RELAXED));
+  jw.u32("webStallPeakMs", __atomic_load_n(&webWdgStallPeakMs, __ATOMIC_RELAXED));
   jw.boolean("otaInProgress", otaInProgress);
   jw.boolean("otaSuccess", otaSuccess);
   jw.boolean("otaError", otaError);
@@ -2018,6 +2164,7 @@ static bool canDiagJsonSerialize(String &json, const CanDiag::Snapshot &snapshot
 }
 
 static void httpCanErrorsJson() {
+  if (httpLowHeapGuard(32768u, 20480u)) return;
   CanDiagExportSnapshot<CanDiag::Snapshot> snapshot;
   CanDiagExportSnapshot<P4TwaiErrorSnapshot> driverSnapshot;
   String json;
@@ -3427,6 +3574,7 @@ static void httpDriverMonitorCsv() {
 }
 
 static void httpSystemStats() {
+  if (httpLowHeapGuard(24576u, 16384u)) return;
   const String section = server.hasArg("section") ? server.arg("section") : String();
   if (!systemStatsSectionValid(section.c_str())) {
     server.send(400, "application/json", "{\"ok\":false,\"error\":\"unknown-system-section\"}");
@@ -4193,21 +4341,36 @@ static void httpRebootP4Can() {
   restartP4CanSafely();
 }
 
+static bool httpCheckEtag304(const char *tag, size_t len) {
+  char etag[72];
+  snprintf(etag, sizeof(etag), "\"%s-%s-%u\"", FW_VERSION, tag, (unsigned)len);
+  server.sendHeader("ETag", etag);
+  server.sendHeader("Cache-Control", "no-cache");
+  if (server.hasHeader("If-None-Match")) {
+    const String inm = server.header("If-None-Match");
+    if (strstr(inm.c_str(), etag) != nullptr) {
+      server.send(304, "text/plain", "");
+      return true;
+    }
+  }
+  return false;
+}
+
 static void httpRoot() {
+  if (httpCheckEtag304("root", INDEX_HTML_GZ_LEN)) return;
   server.sendHeader("Content-Encoding", "gzip");
-  server.sendHeader("Cache-Control", "no-store");
   server.send_P(200, "text/html", (const char*)INDEX_HTML_GZ, INDEX_HTML_GZ_LEN);
 }
 static void httpAppleTouchIcon() {
-  server.sendHeader("Cache-Control", "no-cache");
+  if (httpCheckEtag304("icon", APPLE_TOUCH_ICON_LEN)) return;
   server.send_P(200, "image/png", (const char*)APPLE_TOUCH_ICON, APPLE_TOUCH_ICON_LEN);
 }
 static void httpLabGeistFont() {
-  server.sendHeader("Cache-Control", "no-store");
+  if (httpCheckEtag304("font-g", LAB_GEIST_FONT_LEN)) return;
   server.send_P(200, "font/woff2", (const char*)LAB_GEIST_FONT, LAB_GEIST_FONT_LEN);
 }
 static void httpLabGeistMonoFont() {
-  server.sendHeader("Cache-Control", "no-store");
+  if (httpCheckEtag304("font-gm", LAB_GEIST_MONO_FONT_LEN)) return;
   server.send_P(200, "font/woff2", (const char*)LAB_GEIST_MONO_FONT, LAB_GEIST_MONO_FONT_LEN);
 }
 static void httpNagConfig() { server.send(200, "application/json", nagCfgToJson()); }
@@ -4791,6 +4954,37 @@ static void httpUltraHudStats(){ultraWifiTouch();server.send(200,"application/js
 static void httpUltraDragStats(){ultraWifiTouch();server.send(200,"application/json",ultraDragStatsJson());}
 static void httpUltraDragControl(){ultraWifiTouch();ultraDragControl(server.arg("action"));server.send(200,"application/json",ultraDragStatsJson());}
 static void httpUltraWinkWiperStats(){ultraWifiTouch();server.send(200,"application/json",ultraWinkWiperStatsJson());}
+static void httpUltraAwayParkStats(){ultraWifiTouch();server.send(200,"application/json",ultraAwayParkStatsJson());}
+static void httpUltraAwayParkControl(){
+  ultraWifiTouch();
+  const String act=server.hasArg("action")?server.arg("action"):String();
+  if(server.hasArg("enabled")){
+    bool en=false;
+    if(!httpBoolArg("enabled",en)){server.send(400,"application/json","{\"ok\":false,\"error\":\"invalid-enabled\"}");return;}
+    (void)ultraAwayParkSetEnabled(en);
+    server.send(200,"application/json",ultraAwayParkStatsJson());
+    return;
+  }
+  if(act=="enable"){ (void)ultraAwayParkSetEnabled(true); server.send(200,"application/json",ultraAwayParkStatsJson()); return; }
+  if(act=="disable"){ (void)ultraAwayParkSetEnabled(false); server.send(200,"application/json",ultraAwayParkStatsJson()); return; }
+  if(act=="begin"){
+    String err;
+    if(!ultraAwayParkBegin(err)){
+      String j; JsonWriterArduino jw(j);
+      jw.boolean("ok",false); jw.string("error",err); jw.finish();
+      server.send(409,"application/json",j);
+      return;
+    }
+    server.send(200,"application/json",ultraAwayParkStatsJson());
+    return;
+  }
+  if(act=="abort"||act=="reset"){
+    (void)ultraAwayParkAbort();
+    server.send(200,"application/json",ultraAwayParkStatsJson());
+    return;
+  }
+  server.send(400,"application/json","{\"ok\":false,\"error\":\"invalid-action\"}");
+}
 static void httpUltraBoardStats(){ultraWifiTouch();server.send(200,"application/json",ultraBoardStatsJson());}
 static void httpUltraBoardClear(){ultraWifiTouch();(void)ultraBoardClearLog();server.send(200,"application/json",ultraBoardStatsJson());}
 static void httpUltraAmbientStats(){ultraWifiTouch();server.send(200,"application/json",ultraAmbientStatsJson());}
@@ -6603,6 +6797,7 @@ static const SnapshotGroupSpec SNAPSHOT_GROUP_SPECS[] = {
 static constexpr size_t SNAPSHOT_GROUP_SPEC_COUNT = sizeof(SNAPSHOT_GROUP_SPECS) / sizeof(SNAPSHOT_GROUP_SPECS[0]);
 
 static void httpSnapshot() {
+  if (httpLowHeapGuard(24576u, 16384u)) return;
   String groups;
   groups.reserve(80);
   groups = server.hasArg("groups") ? server.arg("groups") : "home";
@@ -6883,6 +7078,7 @@ static void webTask(void *arg) {
   server.on("/api/system/factory-reset", HTTP_POST, httpFactoryReset);
   server.on("/api/system/reset-nvs-keep-ble", HTTP_POST, httpResetNvsPreserveS3xyBle);
   server.on("/api/system/reboot", HTTP_POST, httpRebootP4Can);
+  server.on("/api/system/heap", HTTP_GET, httpSystemHeap);
   server.on("/api/system/can-gpio", HTTP_GET, httpCanGpioStatus);
   server.on("/api/system/can-gpio", HTTP_POST, httpCanGpioSet);
   server.on("/api/wifi/status", HTTP_GET, httpWifiStatus);
@@ -6918,6 +7114,8 @@ static void webTask(void *arg) {
     server.on("/api/ultra/drag/control",HTTP_POST,httpUltraDragControl);
     server.on("/api/ultra/wink-wiper/stats",HTTP_GET,httpUltraWinkWiperStats);
     server.on("/api/ultra/wink-wiper/update",HTTP_POST,httpUltraWinkWiperUpdate);
+    server.on("/api/ultra/away-park/stats",HTTP_GET,httpUltraAwayParkStats);
+    server.on("/api/ultra/away-park/control",HTTP_POST,httpUltraAwayParkControl);
     server.on("/api/ultra/ambient/stats",HTTP_GET,httpUltraAmbientStats);
     server.on("/api/ultra/ambient/scan",HTTP_POST,httpUltraAmbientScan);
     server.on("/api/ultra/ambient/update",HTTP_POST,httpUltraAmbientUpdate);
@@ -7032,6 +7230,13 @@ static void webTask(void *arg) {
     server.on("/api/s3xy/clear", HTTP_POST, httpS3xyClear);
     server.on("/api/s3xy/log.csv", HTTP_GET, httpS3xyLogCsv);
   }
+  static const char *kWebCollectedHeaders[] = {"If-None-Match"};
+  server.collectHeaders(kWebCollectedHeaders, 1);
+  if (__atomic_load_n(&webWdgMutex, __ATOMIC_ACQUIRE) == nullptr) {
+    SemaphoreHandle_t mtx = xSemaphoreCreateMutex();
+    __atomic_store_n(&webWdgMutex, mtx, __ATOMIC_RELEASE);
+  }
+  server.addMiddleware(webServerWatchdogMiddleware);
   server.begin();
 
   for (;;) {

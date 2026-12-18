@@ -30,7 +30,8 @@
 #define EAP_NR_FAST_PERIOD_MS 50u          // 20 Hz during first 5 s
 #define EAP_NR_PERIOD_MS      100u         // 10 Hz during 5..60 s
 #define EAP_NR_MAX_FRAME      650u
-#define EAP_NR_STOCK_FRESH_MS 2000u
+#define EAP_NR_STOCK_FRESH_MS 2500u
+#define EAP_NR_MCU_REBOOT_GAP_MS 6000u
 
 static volatile bool     eapNrEnabled = true;
 static uint8_t           eapNrFrame[8] = {};
@@ -245,10 +246,13 @@ static void eapNrObserve331(uint8_t bus, uint32_t id, uint8_t dlc,
 }
 
 // High-priority continuous replay tick: called at the top of CAN-B service loop.
-//   - First 5 s after power-on OR while parked in P-gear: 20 Hz (50 ms) high-priority
-//     reinforcement so MCU's 0x331 mailbox stays saturated with 0x1B (prevents P-gear
-//     config-mismatch reboots).
-//   - While driving in D/R: 10 Hz (100 ms) steady reinforcement.
+//   - Boot-prime window (first 60 s after boot or mid-session MCU restart):
+//     20 Hz (50 ms) for first 5 s, then 10 Hz (100 ms) while vehicle is awake.
+//   - Active vehicle suppression (whenever stock 0x331 was observed within 2.5 s):
+//     20 Hz (50 ms) in P-gear, 10 Hz (100 ms) in D/R — eliminates 1 Hz flip-flop
+//     between stock 0x331 and patched byte0 that triggers P-gear MCU reboots.
+//   - Vehicle sleep safety (X170 constant power): stops TX cleanly once stock 0x331
+//     and CHASSIS CAN go silent, avoiding ACK-less BUS_OFF or vampire drain.
 static void eapNrTick() {
   portENTER_CRITICAL(&serviceSettingsMux);
   const bool active = chinaRestoreEnabled && eapNrEnabled;
@@ -256,7 +260,26 @@ static void eapNrTick() {
   if (!active) return;
 
   const uint32_t now = (uint32_t)millis();
+  const uint32_t stockMs = eapNrStockMs;
+  const bool stockActive = (stockMs != 0u) &&
+      ((uint32_t)(now - stockMs) <= EAP_NR_STOCK_FRESH_MS);
+  const uint32_t chLast = p4CanLastRxMs[P4_CHASSIS];
+  const bool chassisAlive = (chLast != 0u) &&
+      ((uint32_t)(now - chLast) <= EAP_NR_STOCK_FRESH_MS);
+
+  // If CHASSIS bus is alive but stock 0x331 went silent for >= 6 s (e.g. MCU
+  // restarted mid-session while car stayed awake), re-arm boot burst window.
+  if (chassisAlive && !stockActive && stockMs != 0u &&
+      (uint32_t)(now - stockMs) >= EAP_NR_MCU_REBOOT_GAP_MS) {
+    eapNrArmedMs = now ? now : 1u;
+    eapNrStockMs = 0u;
+  }
+
   const uint32_t elapsed = eapNrArmedMs ? (uint32_t)(now - eapNrArmedMs) : 0u;
+  const bool bootWindow = (eapNrArmedMs == 0u) || (elapsed < EAP_NR_WINDOW_MS);
+  const bool shouldTransmit = stockActive || (bootWindow && (chassisAlive || !recoverySleeping));
+  if (!shouldTransmit) return;
+
   const bool parkedFast = gateParked;
   const uint32_t periodMs = (elapsed < EAP_NR_FAST_WINDOW_MS || parkedFast)
       ? EAP_NR_FAST_PERIOD_MS : EAP_NR_PERIOD_MS;
@@ -266,13 +289,12 @@ static void eapNrTick() {
     eapNrReplayBusy++;   // another injector holds the barrier; yield, retry next tick
     return;
   }
-  const uint32_t epoch = canTxEpochSnapshot();
   do {
     if (canTxAdministrativeHold || canUsbPassive() ||
         !p4CanOnline[P4_CHASSIS] || !p4CanHandles[P4_CHASSIS] ||
-        epoch == 0u || epoch != canTxBarrierState.epoch) break;
+        canTxBarrierState.epoch == 0u) break;
     if (p4CanBusB() == P4_CHASSIS && !twaiNonSummonAdmissionOpen()) break;
-    if (eapNrArmedMs == 0) eapNrArmedMs = now ? now : 1u;
+    if (eapNrArmedMs == 0u) eapNrArmedMs = now ? now : 1u;
     if (!eapNrFrameValid) { eapNrReplaySkip++; break; }
 
     const esp_err_t err = eapNrTransmitChassisDirect(pdMS_TO_TICKS(2));
@@ -298,13 +320,18 @@ static void eapNrStatsAppend(String &json) {
   portEXIT_CRITICAL(&serviceSettingsMux);
   const uint32_t now = (uint32_t)millis();
   const bool stockFresh = eapNrStockMs != 0 &&
-      (uint32_t)(now - eapNrStockMs) < EAP_NR_STOCK_FRESH_MS;
-  const bool windowActive = true;
+      (uint32_t)(now - eapNrStockMs) <= EAP_NR_STOCK_FRESH_MS;
+  const uint32_t elapsed = eapNrArmedMs ? (uint32_t)(now - eapNrArmedMs) : 0u;
+  const bool bootWindow = (eapNrArmedMs == 0u) || (elapsed < EAP_NR_WINDOW_MS);
+  const uint32_t chLast = p4CanLastRxMs[P4_CHASSIS];
+  const bool chassisAlive = (chLast != 0u) && ((uint32_t)(now - chLast) <= EAP_NR_STOCK_FRESH_MS);
+  const bool windowActive = stockFresh || (bootWindow && (chassisAlive || !recoverySleeping));
 
   const char *state = "off";
   if (!on) state = "off";
   else if (!prereq) state = "prereq";
   else if (!frameValid) state = "wait_first";
+  else if (!windowActive) state = "done";
   else state = "replaying";
 
   json += ",\"eap\":{\"enabled\":";

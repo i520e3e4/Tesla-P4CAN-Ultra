@@ -215,9 +215,8 @@ static void sruTick() {
   if (sruLastTxMs && (uint32_t)(now - sruLastTxMs) < SRU_HEARTBEAT_MS) return;
 
   if (!canTxBarrierMutex || xSemaphoreTake(canTxBarrierMutex, 0) != pdTRUE) return;
-  const uint32_t epoch = canTxEpochSnapshot();
   if (!canTxAdministrativeHold && !canUsbPassive() && p4CanAllRunning() &&
-      epoch != 0u && epoch == canTxBarrierState.epoch &&
+      canTxBarrierState.epoch != 0u &&
       (bus != p4CanBusB() || twaiNonSummonAdmissionOpen())) {
     CanFrame out = {};
     out.bus = bus;

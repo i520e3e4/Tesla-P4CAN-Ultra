@@ -776,6 +776,7 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
   const ultraWw={ok:true,winkCycles:2,winkStepMs:650,winkRunning:false,winkTriggered:2,wiperOff:true,wiperAlways:false,wiperPaused:false,apActive:true,wiperLastReq:0,wiperSuppressed:14};
   const ultraBoard={ok:true,tempValid:true,chipTempC:46.4,chipPeakC:49.8,thermalLevel:0,tempRange:'-10..80°C',fastBootHit:true,snapshotReady:true,bootCanUs:4100,bootPrimeUs:4900,bootPrimeOk:true,bootFullSetupUs:38200,resetReasonCode:1,resetReasonName:'正常上电 (冷启动)',resetSeverity:0,bootCount:28,uptimeSec:1420,freeHeapKb:248,minFreeHeapKb:214,psramFreeKb:28672,records:[{seq:28,reasonCode:1,reason:'正常上电 (冷启动)',severity:0,fastBoot:true,primeOk:true,canMs:4.1,primeMs:4.9,prevValid:false,prevUptimeSec:0,prevTempC:null,prevHeapKb:0,curHeapKb:256},{seq:27,reasonCode:3,reason:'软件重启 (主动/OTA)',severity:1,fastBoot:false,primeOk:true,canMs:42.8,primeMs:43.6,prevValid:true,prevUptimeSec:2840,prevTempC:51.2,prevHeapKb:232,curHeapKb:254},{seq:26,reasonCode:9,reason:'供电欠压 (Brownout)',severity:2,fastBoot:true,primeOk:true,canMs:4.3,primeMs:5.1,prevValid:true,prevUptimeSec:612,prevTempC:66.8,prevHeapKb:226,curHeapKb:255}]};
   const ultraAmb={ok:true,enabled:true,power:true,released:false,connected:true,stateCode:5,state:'已连接',proto:0,activeProto:1,activeProtoName:'LED BLE / XCP (7E)',mac:'50:54:7B:3E:FB:E7',name:'LED-220302',addrType:0,rssi:-54,mode:0,colorHex:'#0EA5E9',bri:70,effect:137,speed:50,syncAp:true,syncKd:true,syncTurn:true,syncGear:true,syncSleep:true,scene:'自定义纯色',liveHex:'#0EA5E9',liveBri:70,liveMode:0,txOk:18,txFail:0,echoRx:18,reconnects:1,error:'',scan:[]};
+  const ultraAwayPark={ok:true,enabled:false,simActive:false,phase:'idle',reasonCode:0,reasonText:'空闲待机',dasFresh:true,ready:true,parked:false,waitBrake:false,stock293Fresh:true,slotFresh:true,slotType:3,slotRx:88,activeDir:0,sim30a:true,sim3a1:true,sim3c2:true,sim102:true,sim2e1:true,remainRunSec:0,remainEnSec:0,txOk:0,txFail:0,simTxOk:0,simTxFail:0,restores:0,lastErr:0};
   const preheat={ok:true,enabled:true,supported:true,targetC:40,txOk:1200,txFail:0};
   const thermalDemoStart=Date.now();let thermalDemoMode='auto';
   window.__p4DemoThermalMode=value=>{if(['auto','bypass','ambient','series','parallel','off'].includes(value))thermalDemoMode=value;if(typeof fetchPreheat==='function')fetchPreheat();};
@@ -829,7 +830,7 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
         const m=serviceSettings.restoreMode||0,mn=demoCrModeNames[m]||'0x1B';
         const txB0=demoCrPatch(0x24,m).toString(16).toUpperCase().padStart(2,'0');
         const txHex=serviceSettings.chinaRestore?(txB0+'00A204C810'):'';
-        const csv='#fw_version,v3.47.0-Ultra (模拟)\n#restore_enabled,'+(serviceSettings.chinaRestore?1:0)+'\n#restore_mode,'+m+','+mn+'\n#rx_total,'+serviceSettings.restoreRxCount+'\n#log_count,'+serviceSettings.logCount+'\n#log_total,'+serviceSettings.logTotal+'\nms,dlc,mode,mode_name,echoed,tx1_ok,tx2_ok,busy,raw_hex,tx_hex\n10240,6,'+m+','+mn+','+(serviceSettings.chinaRestore?'1,1,1,0':'0,0,0,0')+',2400A204C810,'+txHex+'\n10740,6,'+m+','+mn+','+(serviceSettings.chinaRestore?'1,1,1,0':'0,0,0,0')+',2400A204C810,'+txHex+'\n';
+        const csv='#fw_version,v3.48.0-Ultra (模拟)\n#restore_enabled,'+(serviceSettings.chinaRestore?1:0)+'\n#restore_mode,'+m+','+mn+'\n#rx_total,'+serviceSettings.restoreRxCount+'\n#log_count,'+serviceSettings.logCount+'\n#log_total,'+serviceSettings.logTotal+'\nms,dlc,mode,mode_name,echoed,tx1_ok,tx2_ok,busy,raw_hex,tx_hex\n10240,6,'+m+','+mn+','+(serviceSettings.chinaRestore?'1,1,1,0':'0,0,0,0')+',2400A204C810,'+txHex+'\n10740,6,'+m+','+mn+','+(serviceSettings.chinaRestore?'1,1,1,0':'0,0,0,0')+',2400A204C810,'+txHex+'\n';
         return Promise.resolve(new Response(csv,{status:200,headers:{'Content-Type':'text/csv'}}));
       }
       if(path.endsWith('/restore')){serviceSettings.chinaRestore=params.get('enabled')==='1';serviceSettings.eap.prereq=serviceSettings.chinaRestore;saveSimulation();}
@@ -922,6 +923,15 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
       }
       return send(ultraAmb);
     }
+    if(path.startsWith('/api/ultra/away-park/')){
+      if(path.endsWith('/control')){
+        if(params.has('enabled')){ultraAwayPark.enabled=params.get('enabled')==='1';ultraAwayPark.remainEnSec=ultraAwayPark.enabled?120:0;if(!ultraAwayPark.enabled){ultraAwayPark.phase='idle';ultraAwayPark.simActive=false;ultraAwayPark.restores++;ultraAwayPark.reasonText='已关闭 · 已还原原厂状态';}}
+        const a=params.get('action');
+        if(a==='begin'&&ultraAwayPark.enabled){ultraAwayPark.phase='parking';ultraAwayPark.simActive=true;ultraAwayPark.activeDir=4;ultraAwayPark.remainRunSec=118;ultraAwayPark.txOk+=12;ultraAwayPark.simTxOk+=18;ultraAwayPark.reasonText='离车泊入执行中';}
+        else if(a==='abort'){ultraAwayPark.phase='idle';ultraAwayPark.simActive=false;ultraAwayPark.remainRunSec=0;ultraAwayPark.restores+=3;ultraAwayPark.reasonText='已中止 · 已还原原厂状态';}
+      }
+      return send(ultraAwayPark);
+    }
     if(path.startsWith('/api/preheat/')){if(path.endsWith('/set')){update(preheat);if(params.has('enabled'))preheat.enabled=params.get('enabled')==='1';}return send(simulatedPreheat());}
     if(path==='/api/profile/select'){
       const url=new URL(location.href);url.searchParams.set('previewModel',params.get('profile'));url.searchParams.set('previewTopology',params.get('topology'));url.searchParams.set('previewTurn',params.get('turn'));setTimeout(()=>location.assign(url.href),200);return send({ok:true,rebooting:true});
@@ -950,7 +960,8 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
     if(path.startsWith('/api/lab/driver-window/'))return send({ok:true,supported:model!==6&&topology===2,available:topology===2,pending:false,framesSent:0,requests:0,completed:0,txOk:0,txFail:0,blocked:0,availability:'READY',lastResult:'DEMO'});
     if(path==='/api/nag/h-profile/stats')return send({ok:true,config:{},presets:[],editable:true});
     if(path==='/api/ota/status')return send({ok:true,busy:false,state:'IDLE'});
-    if(path==='/api/sys'||path==='/api/system/stats')return send({fwVersion:'v3.47.0-Ultra (模拟)',uptime:125000,freeHeap:180000});
+    if(path==='/api/system/heap')return send({ok:true,fw:'v3.48.0-Ultra (模拟)',free:184320,min:152000,maxAlloc:131072,intFree:168000,intMin:140000,psramFree:31457280,uptimeS:125,webStalls:0,webStallPeakMs:0});
+    if(path==='/api/sys'||path==='/api/system/stats')return send({fwVersion:'v3.48.0-Ultra (模拟)',uptime:125000,freeHeap:180000,webStalls:0,webStallPeakMs:0});
     if(/\.(csv|txt|bin)$/.test(path))return new Response(path.endsWith('.csv')?'timestamp,bus,id,data\n0,DEMO,0x339,0000000000000000\n':'Offline demo — no vehicle data',{status:200});
 
     if(routePath==='/api/profile/status')return send(profile);
@@ -1003,8 +1014,8 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
       if(groups==='heartbeat')return send({ok:true,board:boardPill});
       if(groups==='home-slow')return send(homeSlow);
       if(groups==='lab-lite')return send({r79,alc:{alcValid:true,alcRaw:apActive?8:0,alcAgeMs:10,lane239Valid:true,lane239AgeMs:14,leftLaneExists:1,leftLineUsageRaw:2,leftForkRaw:0,rightLaneExists:1,rightLineUsageRaw:2,rightForkRaw:0},dmsNag:driverMonitoring});
-      if(groups==='settings-lite')return send({system:{fwVersion:'v3.47.0-Ultra (模拟)'},blink:{delayMs:300},summon:{sessionActive:false},s3xy,lab3f8:{alcMode:0},r79});
-      if(groups==='system')return send({system:{fwVersion:'v3.47.0-Ultra (模拟)'}});
+      if(groups==='settings-lite')return send({system:{fwVersion:'v3.48.0-Ultra (模拟)'},blink:{delayMs:300},summon:{sessionActive:false},s3xy,lab3f8:{alcMode:0},r79});
+      if(groups==='system')return send({system:{fwVersion:'v3.48.0-Ultra (模拟)'}});
       return send({});
     }
     return send({ok:true});
@@ -1151,6 +1162,7 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
 <div class="listrow clickable" data-panel="panelR79"><div><div class="listkey">R79 模式</div><div class="listdesc">配置 R79 时序和位策略。</div></div><span class="chev">›</span></div>
 <div class="listrow clickable" data-panel="panelFsd"><div><div class="listkey">FSD 可视化</div><div class="listdesc">配置底盘总线上的 FSD 信号。</div></div><span class="chev">›</span></div>
 <div class="listrow clickable" data-panel="panelSmartShift"><div><div class="listkey">SmartShift</div><div class="listdesc">实验性自动换挡设置。</div></div><span class="chev">›</span></div>
+<div class="listrow clickable" data-panel="panelUltraAwayPark"><div><div class="listkey">离车自动泊入</div><div class="listdesc">实验 · 0x293 触发 + 在座/安全带/车门临时模拟 · 泊完自动还原落锁</div></div><div class="rowRight"><span class="value" id="uApRowVal">关闭</span><span class="chev">›</span></div></div>
 <div class="listrow clickable" data-panel="panelCountry" id="countryOverrideSettingsRow"><div><div class="listkey">国家 / 地图</div><div class="listdesc">更改国家和地图信号。</div></div><div class="rowRight"><span class="value" id="countryOverrideRowState">原厂 / 原厂</span><span class="chev">›</span></div></div>
 <div class="listrow clickable" data-panel="panelUlc"><div><div class="listkey">变道</div><div class="listdesc" id="setAlcDesc">非高速道路变道</div></div><span class="chev">›</span></div>
 <div class="listrow clickable" data-panel="panelContinuousAp" id="continuousApSettingsRow"><div><div class="listkey">AP 连续恢复</div><div class="listdesc" id="continuousApDesc">收到转向灯变道信号后重新接入 AP。</div></div><span class="chev">›</span></div>
@@ -1426,6 +1438,8 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
 </details>
 </section>
 </div></section>
+<section class="panel" id="panelUltraAwayPark"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn">‹</button><div class="paneltitle">设置</div></div><div class="panelHero" style="display:flex;align-items:center;justify-content:space-between"><span>离车自动泊入</span><span id="uApBadge" style="font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;background:rgba(148,163,184,.18);color:var(--muted);letter-spacing:0">空闲</span></div><div class="panelSub" style="color:#d97706">⚠ 高风险实验功能 · 仅限封闭场地测试：无原厂松手即停保护，务必紧盯车辆并随时准备点击「紧急中止」。上电默认关闭，空闲 2 分钟自动解除。</div>
+<section class="card"><div class="labControlRow"><div><div class="labControlTitle">启用离车泊入总开关</div><div class="labControlSub" id="uApEnableSub">仅本次有效（断电/空闲2分钟自动关闭）；关闭时立即还原原厂车门与座椅状态</div></div><label class="toggle"><input aria-label="启用离车泊入总开关" id="uApEnable" type="checkbox"/><span class="track"></span></label></div><div class="controlgrid"><button class="btn primary" id="uApBeginBtn" type="button" disabled>开始离车泊入</button><button class="btn danger" id="uApAbortBtn" type="button" disabled>紧急中止</button></div><div class="body"><div class="r"><span>当前阶段 / 原因</span><span id="uApReason">—</span></div><div class="r"><span>0x399 泊车状态</span><span id="uApDas">—</span></div><div class="r"><span>0x24E 已选车位 / 方向</span><span id="uApSlot">—</span></div><div class="r"><span>在座/安全带/门模拟</span><span id="uApSim">—</span></div><div class="r"><span>0x293 指令 / 模拟 TX / 还原</span><span id="uApCounts">—</span></div></div><div class="softNote" id="uApStatus" role="status">正在载入…</div><div class="softNote">操作流程：选好车机屏幕上的目标车位并停稳 → 打开总开关 → 点击「开始离车泊入」后解开安全带下车关门。泊车完成挂 P 挡后，模块会自动停止模拟并连续 3 轮回发原厂帧，确保车辆正常离车落锁。</div></section></div></section>
 <section class="panel" id="panelServiceMode"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn">‹</button><div class="paneltitle">设置</div></div><div class="panelHero">服务模式</div><section class="card"><div class="body" style="padding-top:20px"><div style="display:flex;justify-content:flex-start"><button class="btn primary" id="serviceEnter" disabled>进入服务模式</button></div></div><div class="labControlRow"><div><div class="labControlTitle">恢复 TLSSC</div><div class="labControlSub" style="color:#e53935">此选项可能导致账号被封禁</div></div><label class="toggle"><input aria-label="恢复 TLSSC" id="chinaRestore" type="checkbox" disabled/><span class="track"></span></label></div><div class="labControlRow"><div><div class="labControlTitle">0x331 覆写模式</div><div class="labControlSub">字节 0 覆写策略（默认 0x1B；若 P 挡重启可尝试保留 Base）</div></div><select aria-label="0x331 覆写模式" class="selectArrow labSelect" id="chinaRestoreMode" disabled><option value="0">0x1B · 默认</option><option value="1">0x12 · AP/Base=2</option><option value="2">低3位=3 (保留Base)</option><option value="3">低3位=2 (保留Base)</option></select></div><div class="labControlRow"><div><div class="labControlTitle">0x331 补发</div><div class="labControlSub">上电高优先级主动补发缓存 0x331，避免每次上电重启车机</div></div><label class="toggle"><input aria-label="0x331 补发" id="eapNrToggle" type="checkbox" disabled/><span class="track"></span></label></div><div class="body"><div class="r"><span>恢复 TX 成功 / 失败</span><span id="chinaRestoreTx">—</span></div><div class="r"><span>原厂 0x331 / 覆写 TX</span><span class="labRaw" id="chinaRestoreFrames">—</span></div><div class="r"><span>0x331 RX / 日志缓存</span><span id="chinaRestoreLogMeta">—</span></div><div class="r"><span>0x331 补发状态</span><span id="eapNrState">—</span></div><div class="r"><span>补发 成功 / 让位 / 失败</span><span id="eapNrCounts">—</span></div><div class="r"><span>缓存 0x331 / 车端 RX</span><span id="eapNrCache">—</span></div></div><div class="controlgrid" style="padding-top:4px"><button class="btn full" id="chinaRestoreCsvBtn" type="button" style="grid-column:1/-1" disabled>导出 0x331 日志 CSV</button></div><div class="softNote" id="serviceSettingsStatus" role="status">正在载入…</div><div class="softNote">TLSSC 恢复、0x331 覆写模式与 0x331 补发均会在断电后保留。即使未开启恢复，模块也会被动记录最近 64 条底盘 0x331 原厂帧供导出排查。</div></section></div></section>
 <section class="panel" id="panelSummonRange"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn">‹</button><div class="paneltitle">设置</div></div><div class="panelHero">无限距离召唤</div><div class="panelSub">0x3DB · 每 100 ms 把手机坐标换成车自身坐标 (0x309)，原厂半径判定不会触发，也没有刷新间隙。0x3DC 目标点不动。</div><section class="card"><div class="labControlRow"><div><div class="labControlTitle">启用无限距离召唤</div><div class="labControlSub" style="color:#d97706">⚠ 注意周边环境：开启后车机认为手机始终在车旁，车可能驶出你的视线。必须全程盯车、随时松手停车；使用即表示知悉风险，后果自负。</div></div><label class="toggle"><input aria-label="启用无限距离召唤" id="sruToggle" type="checkbox" disabled/><span class="track"></span></label></div><div class="body"><div class="r"><span>运行状态</span><span id="sruState">—</span></div><div class="r"><span>车坐标时效 / 0x309 / 0x3DB</span><span id="sruRxSummary">—</span></div><div class="r"><span>已改写 / 10Hz 心跳 / 跳过 / 失败</span><span id="sruTxSummary">—</span></div><div class="r"><span>目标距离 (0x3DC) / 原厂距离 (0x3DB)</span><span id="sruDistSummary">—</span></div></div><div class="softNote" id="sruStatus" role="status">正在载入…</div><div class="softNote">仅在 5 秒内收到原厂 0x3DB 且车坐标 0x309 新鲜时生效；松手即停为原厂安全机制，不会被绕过。Model Y L 不支持。</div></section></div></section>
 <section class="panel" id="panelUltraDrive"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn">‹</button><div class="paneltitle">设置</div></div><div class="panelHero">动力与场地模式</div><div class="panelSub">Kickdown 智能地板电（柔和 / 均衡 / 激进三档风格 · 防抽搐迟滞维持 · 刹车/AP 瞬退），以及封闭场地越野 / 漂移 / 狂暴模式。</div>
@@ -2083,6 +2097,35 @@ if($('uAmbSyncKd'))$('uAmbSyncKd').onchange=()=>postUltraAmb('syncKd='+($('uAmbS
 if($('uAmbSyncTurn'))$('uAmbSyncTurn').onchange=()=>postUltraAmb('syncTurn='+($('uAmbSyncTurn').checked?1:0));
 if($('uAmbSyncGear'))$('uAmbSyncGear').onchange=()=>postUltraAmb('syncGear='+($('uAmbSyncGear').checked?1:0));
 if($('uAmbSyncSleep'))$('uAmbSyncSleep').onchange=()=>postUltraAmb('syncSleep='+($('uAmbSyncSleep').checked?1:0));
+const UAP_PHASE_ZH={idle:'空闲',armed:'待命等就绪',begin:'发起泊车',parking:'正在泊入',aborting:'正在中止',done:'泊入完成',fault:'异常已退出'};
+const UAP_SLOT_ZH=['左平行','左垂直','右平行','右垂直'];
+function renderUltraAwayPark(s){
+  if(!s)return;
+  const ph=s.phase||'idle',en=!!s.enabled,active=['armed','begin','parking','aborting'].includes(ph);
+  if($('uApRowVal'))$('uApRowVal').textContent=active?(UAP_PHASE_ZH[ph]||ph):en?'已开启':'关闭';
+  const bd=$('uApBadge');
+  if(bd){
+    bd.textContent=(UAP_PHASE_ZH[ph]||ph)+(active&&s.remainRunSec?(' · '+s.remainRunSec+'s'):'');
+    bd.style.color=(ph==='parking'||ph==='begin')?'#0ea5e9':ph==='done'?'#10b981':(ph==='fault'||ph==='aborting')?'#ef4444':ph==='armed'?'#f59e0b':'var(--muted)';
+    bd.style.background=(ph==='parking'||ph==='begin')?'rgba(14,165,233,.15)':ph==='done'?'rgba(16,185,129,.15)':(ph==='fault'||ph==='aborting')?'rgba(239,68,68,.15)':ph==='armed'?'rgba(245,158,11,.15)':'rgba(148,163,184,.18)';
+  }
+  if($('uApEnable'))$('uApEnable').checked=en;
+  if($('uApEnableSub'))$('uApEnableSub').textContent=en?('已开启 · 空闲倒计时 '+(s.remainEnSec||0)+' 秒后自动关闭'):'仅本次有效（断电/空闲2分钟自动关闭）；关闭时立即还原原厂车门与座椅状态';
+  if($('uApBeginBtn'))$('uApBeginBtn').disabled=!en||active;
+  if($('uApAbortBtn'))$('uApAbortBtn').disabled=!active&&ph!=='fault';
+  if($('uApReason'))$('uApReason').textContent=(UAP_PHASE_ZH[ph]||ph)+' · '+(s.reasonText||'—');
+  if($('uApDas'))$('uApDas').textContent=!s.dasFresh?'等待 0x399':((s.parked?'已泊好':s.ready?'就绪':'未就绪')+(s.waitBrake?' · 等踩刹车':'')+(s.stock293Fresh?' · 0x293✓':' · 0x293缺'));
+  if($('uApSlot'))$('uApSlot').textContent=(s.slotFresh&&s.slotType<=3?UAP_SLOT_ZH[s.slotType]:'未选/自动')+(s.activeDir?(' · 锁定方向 '+s.activeDir):' · 码12');
+  const sims=[s.sim30a?'30A':'',s.sim3a1?'3A1':'',s.sim3c2?'3C2':'',s.sim102?'102':'',s.sim2e1?'2E1':''].filter(Boolean);
+  if($('uApSim'))$('uApSim').textContent=(s.simActive?'模拟生效中':'未激活')+' · 模板 '+(sims.length?sims.join('/'):'无');
+  if($('uApCounts'))$('uApCounts').textContent=(s.txOk||0)+'/'+(s.txFail||0)+' · 模拟 '+(s.simTxOk||0)+' · 还原 '+(s.restores||0)+' 次';
+  if($('uApStatus'))$('uApStatus').textContent=s.lastErr?('上次 TX 码：'+s.lastErr):(s.reasonText||'已就绪');
+}
+async function fetchUltraAwayPark(){try{renderUltraAwayPark(await jget('/api/ultra/away-park/stats'));}catch(e){if($('uApStatus'))$('uApStatus').textContent='控制器不可用';}}
+async function postUltraAwayPark(q){try{renderUltraAwayPark(await featurePostJson('/api/ultra/away-park/control?'+q));}catch(e){if($('uApStatus'))$('uApStatus').textContent=e?.message||'操作失败';fetchUltraAwayPark();}}
+if($('uApEnable'))$('uApEnable').onchange=()=>postUltraAwayPark('enabled='+($('uApEnable').checked?1:0));
+if($('uApBeginBtn'))$('uApBeginBtn').onclick=()=>postUltraAwayPark('action=begin');
+if($('uApAbortBtn'))$('uApAbortBtn').onclick=()=>postUltraAwayPark('action=abort');
 let fsdSettingsSaved=null,fsdSettingsBusy=false,fsdSettingsGeneration=0;
 function renderFsdSettings(s){
  $('fsdSuspendAp').disabled=fsdSettingsBusy||!s;$('fsdSuspendAp').checked=!!s?.suspendDuringAp;
@@ -3156,6 +3199,7 @@ function pollTick(force=false){
   else if(p==='panelUltraWinkWiper')pollDue('ultraWw',600,fetchUltraWinkWiper,now,force);
   else if(p==='panelUltraBoardDiag')pollDue('ultraBoard',1500,fetchUltraBoardDiag,now,force);
   else if(p==='panelUltraAmbient')pollDue('ultraAmbient',1000,fetchUltraAmbient,now,force);
+  else if(p==='panelUltraAwayPark')pollDue('ultraAwayPark',400,fetchUltraAwayPark,now,force);
   else if(p==='panelFsd'){pollDue('fsdSettings',800,fetchFsdSettings,now,force);}
   else if(p==='panelContinuousAp')pollDue('continuousAp',800,fetchContinuousAp,now,force);
   else if(p==='panelVisionControl')pollDue('visionControl',800,fetchVisionControlLab,now,force);
