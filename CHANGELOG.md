@@ -5,6 +5,30 @@
 
 ---
 
+## 未发布 / Unreleased
+
+### 中文
+
+本节记录已在中文页面实现的改动。顶部辅助驾驶栏只显示当前模式。将变道状态、自动转向灯和 AP 加速与回收合并到该区域的[设计提案](README.md#辅助驾驶设计预览)仍在预览阶段。
+
+- **中文首页**集中展示车速、挡位、驾驶模式、电量和辅助驾驶模式。电量下方只显示即时充放电功率，电池健康度和电芯压差移至电池详情。
+- **电池预热**支持在首页启停、查看均温和调整停止温度。首页与详情页共用设备反馈，区分等待信号、等待加热反馈和加热中，防止重复提交和旧回包覆盖新状态。
+- **四个常用入口**依次为氛围灯、加速计时、自动驾驶功能设置、进阶功能设置。后两项直达「功能 → 辅助」和「功能 → 实验」。入口可按车型自定义，原有 8 项配置保留在浏览器中。
+- **导航与搜索**采用首页、功能、车况、设置四栏。支持按旧名称和缩写查找功能。搜索重置项只定位到设置，保留原有确认步骤。
+- **预览与测试**更新了[中文离线演示](zh-CN/dashboard_demo.zh-CN.html)，新增[内嵌首页测试](tests/test_vehicle_overview.js)，覆盖入口跳转、预热写入失败、延迟回包、断连恢复和多尺寸明暗主题。
+
+### English
+
+The assistance bar shows the current driving assistance mode. The expanded view with lane-change status, automatic turn signals and the AP acceleration and regeneration profile remains a separate design preview.
+
+- **Chinese dashboard.** The home screen shows speed, gear, drive mode, battery level and the active assistance mode. Instantaneous battery power appears below the charge level. Battery health and cell voltage spread are available in battery details.
+- **Battery preheating.** Start or stop preheating, check the average pack temperature and set the cutoff temperature from Home. Both views share device feedback, distinguish pending requests from confirmed heating, and guard against duplicate submissions and late responses.
+- **Four shortcuts.** Ambient Lighting and Acceleration Timer open their panels. Driver Assistance Settings and Advanced Settings open the Assistance and Experimental categories under Features. The browser stores shortcuts per vehicle profile and retains the previous eight-slot preferences.
+- **Navigation and search.** The Chinese interface now has Home, Features, Vehicle Status and Settings tabs. Search accepts previous names and abbreviations. Selecting a reset result takes you to its settings and preserves the confirmation step.
+- **Preview and tests.** Updated the [offline Chinese demo](zh-CN/dashboard_demo.zh-CN.html) and added [embedded dashboard tests](tests/test_vehicle_overview.js) for navigation, failed preheat requests, delayed responses, reconnection, screen sizes and color themes.
+
+---
+
 ## `v3.48.1-Ultra-rc2` — 2026-12-18
 
 ### 中文

@@ -1,6 +1,57 @@
 # Tesla-P4CAN-Ultra (`v3.48.1-Ultra-rc2`)
 
-当前工作区是修复候选版。下方 v3.48.0 的功能描述与 firmware 目录中的旧镜像仅供历史参考。旧镜像不包含本轮修复，勿将其用作本版验收依据。
+**Freedom404** · 开发者 **lipanlp**
+
+基于 ESP32-P4 和三路 SN65HVD230 的特斯拉车控与辅助驾驶增强固件。
+
+[更新日志](CHANGELOG.md) · [中文离线演示](zh-CN/dashboard_demo.zh-CN.html) · [中文页面源码](zh-CN/dashboard_source.zh-CN.html)
+
+> 当前固件版本为 `v3.48.1-Ultra-rc2`。本分支包含尚未发布的中文首页改版。`firmware/` 中的 `v3.48.0` 镜像仅供历史参考，不含 rc2 修复和新版首页。
+
+## 中文首页
+
+在本地用浏览器打开 [中文离线演示](zh-CN/dashboard_demo.zh-CN.html)。车速、电量、功率、预热反馈和“已连接”标志均来自模拟数据，演示不会连接车辆或模块。
+
+| 首页区域 | 显示与操作 |
+| --- | --- |
+| 行车仪表 | 显示车速、挡位、驾驶模式和电量。点车速或「全屏 HUD」打开仪表，点电量查看电池健康度和电芯压差。 |
+| 即时功率 | 电量下方以 kW 显示。蓝色表示放电，绿色表示充电或能量回收。读数失效时显示「—」。首页不展示功率曲线，也不保存历史样本。 |
+| 辅助驾驶 | 显示当前模式。点状态栏直接进入「功能 → 辅助」。 |
+| 电池预热 | 查看电池包均温，点「停止温度」调整目标，直接开启、取消请求或停止预热。点卡片标题查看热管理详情。 |
+
+**预热反馈**　「等待车辆信号」和「等待加热反馈」都表示尚未确认加热。收到有效加热反馈且均温有效后，首页才显示「加热中」。保存期间会暂停重复提交，读数过期时会禁用相关操作。首页和详情页共用同一份设备状态。
+
+### 常用功能
+
+| 默认顺序 | 入口 | 点击后 |
+| --- | --- | --- |
+| 1 | 氛围灯 | 打开灯光面板，电源、颜色和亮度位于灯带连接设置之前 |
+| 2 | 加速计时 | 打开加速计时和历史成绩面板 |
+| 3 | 自动驾驶功能设置 | 打开「功能」页并选中「辅助」 |
+| 4 | 进阶功能设置 | 打开「功能」页并选中「实验」 |
+
+点「编辑」可替换、排序或恢复默认入口，最多保留 4 项。偏好按车型保存在当前浏览器中，旧版 8 项配置仍保留。分类入口只切换页面，不会自动启用功能。
+
+### 其他页面
+
+- **功能**分为车况、灯光、辅助、实验四类。右上角可按名称、旧名称或缩写搜索。搜索开关或重置操作只会定位到对应设置。
+- **车况**显示设备状态、三路 CAN 和系统健康，并提供抓包、研究记录和 GPIO 设置入口。
+- **设置**管理车型、无线连接、S3XY 按键、外观、刷新间隔、固件更新与重置。
+
+### 辅助驾驶设计预览
+
+独立提案将变道状态、自动转向灯、AP 加速与回收合入顶部「辅助驾驶」卡片。常用功能下方不再另设状态区。上述三项明细仅在提案中模拟，当前内嵌页面和仓库内的离线演示仍显示单行模式。
+
+## 页面构建与测试
+
+默认构建读取 [中文页面源码](zh-CN/dashboard_source.zh-CN.html)，生成 [内嵌资源](index_html.h)。英文界面独立构建。修改中文页面后，在项目根目录依次执行以下命令。
+
+```bash
+python3 tools/build_dashboard.py
+node tests/test_vehicle_overview.js
+```
+
+页面测试需要 Node.js、Playwright 和 Chromium。它先比对内嵌页面与中文源码，再用模拟接口检查快捷跳转、预热反馈、断连恢复和明暗主题。设置环境变量 `P4_UI_SCREENSHOTS` 可指定截图输出目录。
 
 ## rc2 验收边界
 
@@ -17,10 +68,6 @@
 - 两种功能重置都覆盖 Ultra 设置。仅重置功能时保留灯带绑定、成绩和重启记录。保留 S3XY 的配置重置会清除 Ultra 数据。USB 只读标志和接线记录独立保留。
 - 默认构建嵌入中文仪表盘。英文由独立副本的 `tools/build_dashboard.py --language en` 生成，保留原有英文功能范围。C5 与 C6 的编译依赖分别校验，记录在 `tools/hosted_sdk_3.3.12.json`。编译后对构建目录的 ELF 运行 `python3 tools/verify_p4_crypto.py --elf <文件>`。
 - 运行 `python3 tools/run_regression.py --logs <项目外目录>`。需 C++17、Python 和 Node 的 Playwright、Chromium、PowerShell 以及 Python 命令。macOS 默认使用 UBSan。两个网页语言版本分开验证。
-
-
-> **Freedom404** · Developer: **lipanlp**
-> 基于 ESP32-P4 + 3× SN65HVD230（原生三路 TWAI CAN）的特斯拉车控与辅助驾驶增强固件。
 
 ---
 
@@ -92,23 +139,25 @@
 
 ## 成品固件与编译
 
-### 直接刷入成品 OTA 固件
-* `firmware/Tesla-P4CAN-Ultra-v3.48.0-zhCN-C5-ota.bin`：适用于 **ESP32-P4 (rev v3.x) + ESP32-C5**（32MB Flash）的中文版网页 OTA 升级包。
-* 刷入方式：P 挡连接模块热点 `P4-CAN-XXXX` → 浏览器访问 `http://192.168.4.1` → **`设置 → 固件更新`** → 上传 `.bin` 即可自动重启完成升级。
+### 识别固件版本
+
+仓库内的 [v3.48.0 中文 C5 镜像](firmware/Tesla-P4CAN-Ultra-v3.48.0-zhCN-C5-ota.bin) 适用于 ESP32-P4 REV3.X + ESP32-C5（32 MB Flash），仅供旧版对照。要验证当前中文首页，请使用本分支源码构建，并核对板卡版本和 C5 / C6 无线协处理器型号。
+
+模块默认热点名为 `P4-CAN-XXXX`，默认网页地址为 `http://192.168.4.1`。网页 OTA 入口位于「设置 → 固件更新」。
 
 ### 从源码编译（Arduino-ESP32 `3.3.12`）
 ```bash
 # 1. 生成内嵌中文界面的独立工程目录
-python3 tools/prepare_chinese_build.py \
+sketch="$(python3 tools/prepare_chinese_build.py \
   --project . \
   --destination ./build_variants/work \
-  --output-root ./build_variants
+  --output-root ./build_variants)"
 
 # 2. 使用 arduino-cli 编译（ESP32-P4 REV3.X / 32MB Flash）
 arduino-cli compile \
   --fqbn esp32:esp32:esp32p4:ChipVariant=postv3,FlashSize=32M,PartitionScheme=app3M_fat9M_16MB,PSRAM=enabled,USBMode=hwcdc,CDCOnBoot=cdc,FlashMode=qio \
-  --output-dir ./firmware \
-  <上一步输出的工程路径>
+  --output-dir ./build_variants/firmware \
+  "$sketch"
 ```
 > 注：若板载无线协处理器为 **ESP32-C5**（如部分 Waveshare ESP32-P4-WIFI6 批次），编译前需先安装 SparkFun 的 ESP32-C5 hosted 替换库；若板载 **ESP32-C6**（如 ESP32-P4-NANO），直接用官方默认 Arduino-ESP32 `3.3.12` 编译即可。
 
@@ -116,7 +165,7 @@ arduino-cli compile \
 
 ## 致谢与开源协议
 
-本项目遵循 **GNU General Public License v3.0 (GPL-3.0)** 开源协议，详见 [LICENSE](LICENSE)。
+本项目遵循 **GNU General Public License v3.0 (GPL-3.0)** 开源协议。
 
 * 上游基线项目：[06066060606060/P4can-universal-unlock](https://github.com/06066060606060/P4can-universal-unlock)
 * `0x331` 免重启与 `0x309 → 0x3DB` 无限召唤方案参考：[baicyber/P4can-No-Reboot](https://github.com/baicyber/P4can-No-Reboot)

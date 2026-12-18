@@ -48,7 +48,7 @@ page.screenshot=async options=>{
 const errors=[],requests=[],checks=[];page.on('pageerror',e=>errors.push(String(e)));
 let downloadEvents=0;page.on('download',()=>downloadEvents++);
 let apControl={enabled:false,mode:0,delaySeconds:2,allowManualDriving:false,gateReason:'ALLOW'};
-let preheat={supported:true,enabled:false,active:true,blocked:true,blockedReason:'NO_TRIP_ID',tripId:'0x082',targetC:40,evalAgeMs:0,packSeen:true,packTempMinC:18,packTempMaxC:22,packTempAvgC:20,srcRaw:'00 00 00 00 00 00 00 00',srcAgeMs:20,txOk:0,replyTx:0,thModeAgeMs:0,thValveMode:1,thVitalsAgeMs:0,thPumpBatRpm:1200,thPumpPtRpm:900};
+let preheat={ok:true,supported:true,enabled:false,active:true,blocked:true,blockedReason:'NO_TRIP_ID',tripId:'0x082',targetC:40,evalAgeMs:0,packSeen:true,packTempMinC:18,packTempMaxC:22,packTempAvgC:20,srcRaw:'00 00 00 00 00 00 00 00',srcAgeMs:20,txOk:0,replyTx:0,thModeAgeMs:0,thValveMode:1,thVitalsAgeMs:0,thPumpBatRpm:1200,thPumpPtRpm:900};
 const inlineSettings={'/api/isa-suppression/config':{supported:true,enabled:false},'/api/driver-monitoring/config':{supported:true,enabled:false}};
 let heldStats=null;
 const holdStats=section=>new Promise(resolve=>{assert.equal(heldStats,null);heldStats={section,resolve}});
@@ -195,7 +195,6 @@ const settingsRoot=page.locator('main[data-page="settings"]');
 const showSettings=async()=>{await page.locator('#bottomNav [data-page="settings"]').click();await page.waitForTimeout(380);assert.equal(await page.locator('.panel.show').count(),0)};
 const zhPanels=["panelNag","panelVisionControl","panelBlink","panelSummon","panelSummonRange","panelTlssc","panelAutoLaneChange","panelPedalMap","panelApDriveProfile","panelLighting","panelBatteryPreheat","panelUltraAmbient","panelUltraDrag","panelUltraWinkWiper","panelUltraDrive","panelUltraBattery","panelUltraStrobe","panelUltraWifi","panelUltraInsp","panelUltraBoardDiag","panelR79","panelFsd","panelSmartShift","panelUltraAwayPark","panelCountry","panelUlc","panelContinuousAp","panelAbout","panelWireless","panelCanGpio","panelDiag","panelResearchCapture","panelOta","panelServiceMode"];
 const assertList=async(root,expected)=>{
- if(useEmbedded && embedded.includes('panelUltraAwayPark'))expected=zhPanels;
  const rows=root.locator('.listrow[data-panel]');assert.deepEqual(await rows.evaluateAll(es=>es.map(e=>e.dataset.panel)),expected);
  assert.equal(await root.locator('.category,.categorySummary,.categoryReveal,details').count(),0,'Navigation lists must not require expansion');
  const hidden=await rows.evaluateAll(es=>es.filter(e=>!e.getBoundingClientRect().height||getComputedStyle(e).visibility!=='visible'||e.closest('[inert]')).map(e=>e.dataset.panel));assert.deepEqual(hidden,['panelSummon'],'Only the retired Summon status row should be hidden: '+hidden);
@@ -349,7 +348,30 @@ await page.evaluate(()=>{showPage('home');window.p4Theme.setMode('dark');otaUplo
 for(const id of [1,2,3,4,5]){profile.profile=id;profile.topology=id===1?1:2;profile.canA=id===1?'PARTY':'BODY';profile.canB=id===1?'VH':'CHASSIS';await page.goto('http://p4can.test/');await page.waitForFunction(()=>universalBootReady);await assertPhysicalLabels(id,'source-profile-'+id);await page.evaluate(()=>document.getElementById('changeProfileBtn').click());await page.locator('.vehicleChoice[data-vehicle="'+['MODEL_YL','MODEL_Y_JUNIPER','MODEL_Y_LEGACY','MODEL_3_HIGHLAND','MODEL_3_LEGACY'][id-1]+'"]').click();if(id===4)await page.locator('.turnChoice[data-turn="STALKLESS"]').click();assert.equal(await page.locator('#setupCanSummary').innerText(),id===1?'CAN 1 VEHICLE · CAN 2 BODY · CAN 3 PARTY':'CAN 1 BODY · CAN 2 CHASSIS · CAN 3 PARTY');assert(!/TX\d|RX\d/.test(await page.locator('#topologyStep').innerText()));await page.locator('#saveProfileBtn').click();assert.match(await page.locator('#profileConfirmSummary').innerText(),id===1?/CAN 1 VEHICLE \/ CAN 2 BODY \/ CAN 3 PARTY/:/CAN 1 BODY \/ CAN 2 CHASSIS \/ CAN 3 PARTY/);await page.locator('#cancelProfileSave').click();await page.locator('#cancelProfileChangeBtn').click()}
 profile.profile=2;profile.topology=2;await page.goto('http://p4can.test/');await page.waitForFunction(()=>universalBootReady);
 await assertTxCsvDownloads(2,'source-other');
-profile.profile=1;profile.topology=1;profile.canA='PARTY';profile.canB='VH';useEmbedded=true;await page.goto('http://p4can.test/',{waitUntil:'load'});await page.waitForFunction(()=>universalBootReady);await showSettings();await assertList(settingsRoot,settingsPanels);await settingsRoot.locator('[data-panel="panelR79"]').click();await onlyPanel('panelR79');assert(await page.locator('#r79ApControlToggle').locator('..').isVisible());await page.locator('#panelR79 .backbtn').click();await page.waitForTimeout(380);await settingsRoot.locator('[data-panel="panelDiag"]').click();await onlyPanel('panelDiag');await settle();await assertAccordion('');await clickDiag('memory');await assertAccordion('memory');await clickDiag('memory');await assertAccordion('');await open('panelBatteryPreheat');await page.waitForFunction(()=>!document.getElementById('preheatToggle').disabled);await assertPhysicalLabels(1,'embedded-yl');assert.deepEqual(errors,[]);
+profile.profile=1;profile.topology=1;profile.canA='PARTY';profile.canB='VH';useEmbedded=true;await page.goto('http://p4can.test/',{waitUntil:'load'});await page.waitForFunction(()=>universalBootReady);
+if(embedded.includes('id="aPins"')){
+ const visible=[];
+ for(const pageId of ['settings','diagnose','features']){
+  await page.locator('#bottomNav [data-page="'+pageId+'"]').click();
+  const main=page.locator('main.active');
+  assert.equal(await main.getAttribute('data-page'),pageId);
+  for(const filter of pageId==='features'?['car','light','assist','lab']:['']){
+   if(filter)await main.locator('[data-filter="'+filter+'"]').click();
+   visible.push(...await main.locator('.listrow[data-panel]:visible').evaluateAll(es=>es.map(e=>e.dataset.panel)));
+  }
+ }
+ assert.deepEqual(visible.sort(),zhPanels.filter(id=>id!=='panelSummon').sort());
+ assert.equal(await page.locator('.aRows [data-panel="panelSummon"][hidden]').count(),1);
+ await page.locator('main.active [data-panel="panelR79"]').click();
+}else{
+ await showSettings();await assertList(settingsRoot,settingsPanels);
+ await settingsRoot.locator('[data-panel="panelR79"]').click();
+}
+await onlyPanel('panelR79');assert(await page.locator('#r79ApControlToggle').locator('..').isVisible());
+await page.locator('#panelR79 .backbtn').click();await page.waitForTimeout(380);
+if(embedded.includes('id="aPins"'))await page.locator('#bottomNav [data-page="diagnose"]').click();
+await page.locator('main.active [data-panel="panelDiag"]').click();
+await onlyPanel('panelDiag');await settle();await assertAccordion('');await clickDiag('memory');await assertAccordion('memory');await clickDiag('memory');await assertAccordion('');await open('panelBatteryPreheat');await page.waitForFunction(()=>!document.getElementById('preheatToggle').disabled);await assertPhysicalLabels(1,'embedded-yl');assert.deepEqual(errors,[]);
 await assertTxCsvDownloads(1,'embedded-yl');
 for(const id of [2,3,4,5]){profile.profile=id;profile.topology=2;profile.canA='BODY';profile.canB='CHASSIS';await page.goto('http://p4can.test/');await page.waitForFunction(()=>universalBootReady);await assertPhysicalLabels(id,'embedded-profile-'+id)}
 profile.profile=2;profile.topology=2;await page.goto('http://p4can.test/');await page.waitForFunction(()=>universalBootReady);await assertTxCsvDownloads(2,'embedded-other');assert.deepEqual(errors,[]);
