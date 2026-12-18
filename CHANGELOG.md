@@ -5,6 +5,24 @@
 
 ---
 
+## `v3.48.2-Ultra` — 2026-12-18
+
+### 中文
+- **智能氛围灯细粒度独立联动与独立自定义配色**（`ultra_ambient_config.h` / `ultra_ambient_ble.h` / `web_api.h` / 仪表盘）：
+  - 将原 5 组捆绑联动彻底拆分为 **9 项完全独立的开关**：**地板电/急加速**、**强动能回收**、**AP 自动辅助转向**、**NOA 领航辅助**、**转向灯/双闪**、**眨眼致谢**、**R 挡倒车警示**、**P 挡迎宾光效**、**车辆休眠自动熄灯**（例如可只开「加速变红」而关闭「回收变绿」，或只开「R 挡警示」而关闭「P 挡迎宾」）；
+  - 为全部 8 项彩色联动场景配备**独立圆形调色盘**，支持 1600 万色自定义与一键 **「恢复默认联动配色」**，转向/眨眼脉冲闪烁自动按所选 RGB 生成明暗呼吸；
+  - 新增 **2.5 秒联动色灯带实时预览**：即使挂 P 挡驻车调色，点选任意联动色圆点也会立即在车内灯带点亮预览 2.5 秒后自动恢复正常；
+  - NVS 存储平滑升级至 `ambCfg2`（97 字节、读回校验），OTA 升级后自动从旧版 `ambCfg1` 或旧独立键无损迁移（保留已绑定灯带 MAC/名称与既有设置），并补充主机回归单测。
+
+### English
+- **Fine-Grained Ambient Light CAN Sync & Per-Trigger Custom Colors** (`ultra_ambient_config.h`, `ultra_ambient_ble.h`, `web_api.h`, dashboards):
+  - Split the 5 bundled triggers into **9 independent toggles**: **Kickdown/Hard Accel**, **Strong Regen**, **AP Autosteer**, **NOA**, **Turn Signals/Hazard**, **Wink Thank-You**, **Reverse Alert**, **Park Welcome**, and **Sleep Auto-Off**;
+  - Added an **independent RGB color picker** for every color-driven trigger (8 total) plus one-tap **Reset Default Sync Colors** and dynamic dim-pulse shading for Turn/Wink;
+  - Added **2.5 s live strip preview** whenever any trigger color is edited while parked;
+  - Upgraded verified NVS blob to `ambCfg2` (97 bytes) with seamless lossless auto-migration from `ambCfg1` and legacy keys while preserving bound BLE strip identity.
+
+---
+
 ## `v3.48.1-Ultra` — 2026-12-18
 
 ### 中文

@@ -67,7 +67,8 @@ struct UltraStorageGuard{operator bool()const{return true;}};
 static bool stored=false,readFault=false;
 static UltraAmbientConfig disk{},uAmbConfig{};
 static bool uAmbStorageFault=false,uAmbReleased=false,uAmbForceSync=false,uAmbBleDropped=false;
-static unsigned uAmbManualPreviewEnd=0;
+static unsigned uAmbManualPreviewEnd=0,uAmbTrigPreviewEnd=0;
+static uint8_t uAmbTrigPreviewR=0,uAmbTrigPreviewG=0,uAmbTrigPreviewB=0;
 struct FakeStore {
  bool begin(const char*,bool){return !failOpen;}
  bool isKey(const char*){return stored;}
@@ -109,6 +110,11 @@ int main(){
  failWrite=false;httpUltraAmbientUpdate();
  assert(server.status==200 && !uAmbStorageFault && stored && disk.bri==35 && uAmbConfig.r==0xab);
  uAmbConfig={};ultraAmbientLoad();assert(uAmbConfig.bri==35 && !uAmbConfig.power);
+ // Verify independent per-trigger toggle & custom color persistence
+ server.args={{"syncAccel","1"},{"syncRegen","0"},{"colAccel","ff0088"},{"colGearR","ff2200"}};
+ httpUltraAmbientUpdate();
+ assert(server.status==200 && uAmbConfig.syncAccel && !uAmbConfig.syncRegen && uAmbConfig.colAccel[0]==0xff && uAmbConfig.colAccel[1]==0x00 && uAmbConfig.colAccel[2]==0x88 && uAmbTrigPreviewEnd>0);
+ uAmbConfig={};ultraAmbientLoad();assert(uAmbConfig.syncAccel && !uAmbConfig.syncRegen && uAmbConfig.colAccel[2]==0x88 && uAmbConfig.colGearR[1]==0x22);
  server.args={{"bri","77"}};readFault=true;httpUltraAmbientUpdate();
  assert(server.status==503 && uAmbStorageFault && uAmbConfig.bri==35);
  readFault=false;assert(resetAmbientFeatureConfig());

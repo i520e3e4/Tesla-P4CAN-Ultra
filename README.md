@@ -3,7 +3,7 @@
 > **Freedom404** · Developer: **lipanlp**
 > 基于 **ESP32-P4 + 3× SN65HVD230（原生三路 TWAI CAN）** 的特斯拉车控、行车仪表与辅助驾驶增强固件。
 
-当前版本：**`v3.48.1-Ultra`**　｜　[更新日志 (CHANGELOG)](CHANGELOG.md) · [中文离线演示](zh-CN/dashboard_demo.zh-CN.html) · [Releases 下载](https://github.com/lipanlp/Tesla-P4CAN-Ultra/releases)
+当前版本：**`v3.48.2-Ultra`**　｜　[更新日志 (CHANGELOG)](CHANGELOG.md) · [中文离线演示](zh-CN/dashboard_demo.zh-CN.html) · [Releases 下载](https://github.com/lipanlp/Tesla-P4CAN-Ultra/releases)
 
 ---
 
@@ -45,7 +45,7 @@
 
 ### 3. 影音仪表、灯光与无线配件
 - **全屏 OLED HUD & 0–100 弹射加速计时器**：5 Hz 横屏防眩光副屏仪表（含 WakeLock）；基于 50 Hz `0x257` 自动测 `0–60 / 0–100 / 60–120 km/h` 与峰值功率，绘制加速曲线并保存历史最佳。
-- **智能 CAN 联动蓝牙氛围灯**：直连第三方 **LED BLE / XCP (`7E ... EF`)** 及 **LED DMX (`7B FF / 7B`)** 灯带，支持 1600 万色、7 大主题、NVS 校验持久化与一键释放蓝牙；实时联动 AP/NOA、地板电/强回收、转向/眨眼、P/R 挡及休眠自动熄灯。
+- **智能 CAN 联动蓝牙氛围灯**：直连第三方 **LED BLE / XCP (`7E ... EF`)** 及 **LED DMX (`7B FF / 7B`)** 灯带，支持 1600 万色、7 大主题、NVS 校验持久化与一键释放蓝牙；支持 **9 项细粒度独立联动开关 + 8 项独立自定义配色**（急加速/地板电、强动能回收、AP、NOA、转向灯/双闪、眨眼致谢、R 挡倒车、P 挡迎宾、休眠熄灯），点选联动色可 2.5 秒实时在灯带预览。
 - **灯光与雨刮增强**：远光灯多模式爆闪（默认短拉 + 长拉松手即停）、「左右眨眼」礼貌致谢、AP 强制关闭自动雨刮（手动按雨刮让位 20 秒）、动态刹车灯。
 - **S3XY 蓝牙按键隔离调度**：按键执行与扫描解耦，适配 ESP32-C5/C6 并发连接上限而不挤掉已连设备。
 
@@ -59,8 +59,8 @@
 ## 快速上手与固件刷写
 
 ### 1. 直接网页 OTA 升级（推荐）
-- **最新正式版（含折叠屏展开双栏适配 + 离车自动泊入实车根治）**：[firmware/Tesla-P4CAN-Ultra-v3.48.1-zhCN-C5-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.1-zhCN-C5-ota.bin)（适用于 **ESP32-P4 REV3.X + ESP32-C5 / 32 MB Flash**）
-- **历史对照包**：[firmware/Tesla-P4CAN-Ultra-v3.48.0-zhCN-C5-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.0-zhCN-C5-ota.bin)
+- **最新正式版（含氛围灯 9 项独立联动与自定义配色 + 折叠屏双栏 + 离车泊入修复）**：[firmware/Tesla-P4CAN-Ultra-v3.48.2-zhCN-C5-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.2-zhCN-C5-ota.bin)（适用于 **ESP32-P4 REV3.X + ESP32-C5 / 32 MB Flash**）
+- **历史对照包**：[firmware/Tesla-P4CAN-Ultra-v3.48.1-zhCN-C5-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.1-zhCN-C5-ota.bin)
 - **刷写步骤**：
   1. 车辆挂 P 挡，手机连接模块默认热点 `P4-CAN-XXXX`；
   2. 浏览器访问 `http://192.168.4.1`；

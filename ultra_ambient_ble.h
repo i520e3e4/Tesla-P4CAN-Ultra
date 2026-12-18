@@ -79,20 +79,27 @@ static bool ultraAmbWriteConfig(const UltraAmbientConfig &next) {
   return saved;
 }
 
-// Settings-only reset preserves the light identity. If still on legacy keys,
-// the existing feature-key reset handles migration without touching binding.
+// Settings-only reset preserves the light identity. Migrates v1 -> v2 seamlessly.
 static bool resetAmbientFeatureConfig() {
   UltraStorageGuard guard;
   if (!guard) return false;
   CheckedPreferences p;
   if (!p.begin(ULTRA_AMB_NVS_NS,true)) return false;
-  const bool stored=p.isKey("ambCfg1");
+  const bool storedV2=p.isKey("ambCfg2");
   if (!p.ok()) return false;
-  if (!stored) return true;
-  UltraAmbientConfig previous{};
-  if (p.getBytes("ambCfg1",&previous,sizeof(previous))!=sizeof(previous) || !previous.valid()) return false;
+  if (storedV2) {
+    UltraAmbientConfig previous{};
+    if (p.getBytes("ambCfg2",&previous,sizeof(previous))!=sizeof(previous) || !previous.valid()) return false;
+    p.end();
+    return ultraAmbWriteConfig(previous.resetFeatures());
+  }
+  const bool storedV1=p.isKey("ambCfg1");
+  if (!p.ok()) return false;
+  if (!storedV1) return true;
+  UltraAmbientConfigV1 prevV1{};
+  if (p.getBytes("ambCfg1",&prevV1,sizeof(prevV1))!=sizeof(prevV1) || !prevV1.valid()) return false;
   p.end();
-  return ultraAmbWriteConfig(previous.resetFeatures());
+  return ultraAmbWriteConfig(UltraAmbientConfig::fromV1(prevV1).resetFeatures());
 }
 
 // Runtime state
@@ -100,6 +107,10 @@ static volatile bool     uAmbReleased         = false;
 static volatile bool     uAmbScanRequested    = false;
 static volatile bool     uAmbForceSync        = false;
 static volatile uint32_t uAmbManualPreviewEnd = 0;     // 6 s preview grace in P-gear
+static volatile uint32_t uAmbTrigPreviewEnd   = 0;     // 2.5 s live preview when editing trigger color
+static volatile uint8_t  uAmbTrigPreviewR     = 0;
+static volatile uint8_t  uAmbTrigPreviewG     = 0;
+static volatile uint8_t  uAmbTrigPreviewB     = 0;
 static volatile uint8_t  uAmbConnState        = UAMB_OFF;
 static volatile int16_t  uAmbRssi             = -127;
 static volatile uint32_t uAmbTxOk             = 0;
@@ -207,10 +218,18 @@ static const char *ultraAmbProtoNameZh(uint8_t p) {
 static void ultraAmbientLoad() {
   CheckedPreferences record;
   if (!record.begin(ULTRA_AMB_NVS_NS,true)) {uAmbStorageFault=true;return;}
-  if (record.isKey("ambCfg1")) {
+  if (record.isKey("ambCfg2")) {
     UltraAmbientConfig saved{};
-    const bool valid=record.getBytes("ambCfg1",&saved,sizeof(saved))==sizeof(saved) && saved.valid();
+    const bool valid=record.getBytes("ambCfg2",&saved,sizeof(saved))==sizeof(saved) && saved.valid();
     if (valid) uAmbConfig=saved;
+    uAmbStorageFault=!valid;
+    return;
+  }
+  if (!record.ok()) {uAmbStorageFault=true;return;}
+  if (record.isKey("ambCfg1")) {
+    UltraAmbientConfigV1 v1{};
+    const bool valid=record.getBytes("ambCfg1",&v1,sizeof(v1))==sizeof(v1) && v1.valid();
+    if (valid) uAmbConfig=UltraAmbientConfig::fromV1(v1);
     uAmbStorageFault=!valid;
     return;
   }
@@ -243,6 +262,7 @@ static void ultraAmbientLoad() {
   if (spd > 100u) spd = 100u;
 
   portENTER_CRITICAL(&uAmbMux);
+  uAmbConfig           = UltraAmbientConfig{};
   uAmbConfig.enabled   = en;
   uAmbConfig.power     = pwr;
   uAmbConfig.protoCfg  = proto;
@@ -254,9 +274,13 @@ static void ultraAmbientLoad() {
   uAmbConfig.effect    = eff;
   uAmbConfig.speed     = spd;
   uAmbConfig.syncAp    = sAp;
-  uAmbConfig.syncKd    = sKd;
+  uAmbConfig.syncNoa   = sAp;
+  uAmbConfig.syncAccel = sKd;
+  uAmbConfig.syncRegen = sKd;
   uAmbConfig.syncTurn  = sTrn;
-  uAmbConfig.syncGear  = sGr;
+  uAmbConfig.syncWink  = sTrn;
+  uAmbConfig.syncGearP = sGr;
+  uAmbConfig.syncGearR = sGr;
   uAmbConfig.syncSleep = sSlp;
   uAmbConfig.addrType  = atyp ? 1u : 0u;
   strncpy(uAmbConfig.mac, mac.c_str(), sizeof(uAmbConfig.mac) - 1);
@@ -652,51 +676,51 @@ static bool ultraAmbConnectBound() {
 
 static UltraAmbDesired ultraAmbComputeDesired(uint32_t now) {
   UltraAmbDesired d{};
-  bool pwr, sAp, sKd, sTrn, sGr, sSlp;
-  uint8_t protoCfg, baseMode, baseR, baseG, baseB, baseBri, baseEff, baseSpd;
-  uint32_t previewEnd;
-  char nam[32] = {};
+  UltraAmbientConfig cfg{};
+  uint32_t previewEnd = 0u, trigPrevEnd = 0u;
+  uint8_t tpR = 0u, tpG = 0u, tpB = 0u;
 
   portENTER_CRITICAL(&uAmbMux);
-  pwr        = uAmbConfig.power;
-  protoCfg   = uAmbConfig.protoCfg;
-  baseMode   = uAmbConfig.mode;
-  baseR      = uAmbConfig.r; baseG = uAmbConfig.g; baseB = uAmbConfig.b;
-  baseBri    = uAmbConfig.bri;
-  baseEff    = uAmbConfig.effect;
-  baseSpd    = uAmbConfig.speed;
-  sAp        = uAmbConfig.syncAp;
-  sKd        = uAmbConfig.syncKd;
-  sTrn       = uAmbConfig.syncTurn;
-  sGr        = uAmbConfig.syncGear;
-  sSlp       = uAmbConfig.syncSleep;
-  previewEnd = uAmbManualPreviewEnd;
-  strncpy(nam, uAmbConfig.name, sizeof(nam) - 1);
+  cfg         = uAmbConfig;
+  previewEnd  = uAmbManualPreviewEnd;
+  trigPrevEnd = uAmbTrigPreviewEnd;
+  tpR         = uAmbTrigPreviewR;
+  tpG         = uAmbTrigPreviewG;
+  tpB         = uAmbTrigPreviewB;
   portEXIT_CRITICAL(&uAmbMux);
 
-  d.on     = pwr;
-  d.proto  = ultraAmbResolveProto(protoCfg, nam);
-  d.mode   = baseMode;
-  d.r      = baseR; d.g = baseG; d.b = baseB;
+  const uint8_t baseBri = cfg.bri;
+  d.on     = cfg.power != 0u;
+  d.proto  = ultraAmbResolveProto(cfg.protoCfg, cfg.name);
+  d.mode   = cfg.mode;
+  d.r      = cfg.r; d.g = cfg.g; d.b = cfg.b;
   d.bri    = baseBri;
-  d.effect = baseEff;
-  d.speed  = baseSpd;
-  strncpy(d.scene, baseMode == 1u ? "自定义流光" : "自定义纯色", sizeof(d.scene) - 1);
+  d.effect = cfg.effect;
+  d.speed  = cfg.speed;
+  strncpy(d.scene, cfg.mode == 1u ? "自定义流光" : "自定义纯色", sizeof(d.scene) - 1);
 
-  if (!pwr) {
+  if (!cfg.power) {
     d.on = false;
     d.bri = 0;
     strncpy(d.scene, "手动关闭", sizeof(d.scene) - 1);
     return d;
   }
 
+  if (trigPrevEnd != 0u && (int32_t)(trigPrevEnd - now) > 0) {
+    d.mode = 0u;
+    d.r = tpR; d.g = tpG; d.b = tpB;
+    d.bri = (baseBri < 45u) ? 60u : baseBri;
+    strncpy(d.scene, "联动色实时预览", sizeof(d.scene) - 1);
+    return d;
+  }
+
   if (previewEnd != 0u && (int32_t)(previewEnd - now) > 0) {
-    strncpy(d.scene, baseMode == 1u ? "调光预览 · 流光" : "调光预览 · 纯色", sizeof(d.scene) - 1);
+    strncpy(d.scene, cfg.mode == 1u ? "调光预览 · 流光" : "调光预览 · 纯色", sizeof(d.scene) - 1);
     return d;
   }
 
   const uint32_t lastCan = lastCanFrameMs;
-  if (sSlp && lastCan != 0u && (uint32_t)(now - lastCan) > 30000u) {
+  if (cfg.syncSleep && lastCan != 0u && (uint32_t)(now - lastCan) > 30000u) {
     d.on = false;
     d.bri = 0;
     strncpy(d.scene, "车辆休眠自动熄灯", sizeof(d.scene) - 1);
@@ -725,58 +749,84 @@ static UltraAmbDesired ultraAmbComputeDesired(uint32_t now) {
   const double pwrKw  = uBatt132Seen ? ((uBattVoltMv / 1000.0) * (uBattCurrMa / 1000.0) / 1000.0) : 0.0;
   portEXIT_CRITICAL(&ultraBattMux);
 
-  if (sTrn && (turnDir != 0u || winkActive)) {
+  // 1. Wink Thank-You pulse (independent from normal turn signals)
+  if (cfg.syncWink && winkActive) {
     const bool pulseHi = ((now / 380u) & 1u) == 0u;
     d.mode = 0u;
     if (pulseHi) {
-      d.r = 0x10u; d.g = 0xFFu; d.b = 0x40u;
+      d.r = cfg.colWink[0]; d.g = cfg.colWink[1]; d.b = cfg.colWink[2];
       d.bri = (baseBri < 45u) ? 55u : baseBri;
     } else {
-      d.r = 0x04u; d.g = 0x40u; d.b = 0x12u;
+      d.r = cfg.colWink[0] >> 2; d.g = cfg.colWink[1] >> 2; d.b = cfg.colWink[2] >> 2;
       d.bri = (baseBri > 25u) ? (uint8_t)(baseBri / 3u) : 12u;
     }
-    strncpy(d.scene, winkActive ? "眨眼致谢闪绿" : (turnDir == 3u ? "双闪警示" : turnDir == 1u ? "左转向联动" : "右转向联动"), sizeof(d.scene) - 1);
+    strncpy(d.scene, "眨眼致谢闪灯", sizeof(d.scene) - 1);
     return d;
   }
 
-  if (sGr && gear == 2u) {
+  // 2. Turn signals / hazard pulse
+  if (cfg.syncTurn && turnDir != 0u) {
+    const bool pulseHi = ((now / 380u) & 1u) == 0u;
     d.mode = 0u;
-    d.r = 0xFFu; d.g = 0x55u; d.b = 0x00u;
-    strncpy(d.scene, "R 挡倒车警戒橙", sizeof(d.scene) - 1);
-    return d;
-  }
-
-  if (sKd && (kdAct || boostOn || (gear == 4u && pedal >= 68u))) {
-    d.mode = 0u;
-    d.r = 0xFFu; d.g = 0x10u; d.b = 0x00u;
-    d.bri = (baseBri < 70u) ? 85u : baseBri;
-    strncpy(d.scene, kdAct ? "地板电战斗红" : boostOn ? "狂暴赛道红" : "急加速烈焰红", sizeof(d.scene) - 1);
-    return d;
-  }
-  if (sKd && gear == 4u && pwrKw > 18.0) {
-    d.mode = 0u;
-    d.r = 0x00u; d.g = 0xE6u; d.b = 0x76u;
-    strncpy(d.scene, "强动能回收翡翠绿", sizeof(d.scene) - 1);
-    return d;
-  }
-
-  if (sAp && apAct) {
-    d.mode = 0u;
-    if (dasValid && dasSt >= 5u) {
-      d.r = 0x00u; d.g = 0xF5u; d.b = 0xD4u;
-      strncpy(d.scene, "NOA 科技青", sizeof(d.scene) - 1);
+    if (pulseHi) {
+      d.r = cfg.colTurn[0]; d.g = cfg.colTurn[1]; d.b = cfg.colTurn[2];
+      d.bri = (baseBri < 45u) ? 55u : baseBri;
     } else {
-      d.r = 0x00u; d.g = 0xA8u; d.b = 0xFFu;
-      strncpy(d.scene, "AP 冰蓝色", sizeof(d.scene) - 1);
+      d.r = cfg.colTurn[0] >> 2; d.g = cfg.colTurn[1] >> 2; d.b = cfg.colTurn[2] >> 2;
+      d.bri = (baseBri > 25u) ? (uint8_t)(baseBri / 3u) : 12u;
     }
+    strncpy(d.scene, turnDir == 3u ? "双闪警示联动" : turnDir == 1u ? "左转向联动" : "右转向联动", sizeof(d.scene) - 1);
     return d;
   }
 
-  if (sGr && gear == 1u) {
+  // 3. Reverse gear alert (independent from Park welcome)
+  if (cfg.syncGearR && gear == 2u) {
     d.mode = 0u;
-    d.r = 0xFFu; d.g = 0xD2u; d.b = 0x9Au;
+    d.r = cfg.colGearR[0]; d.g = cfg.colGearR[1]; d.b = cfg.colGearR[2];
+    strncpy(d.scene, "R 挡倒车警示", sizeof(d.scene) - 1);
+    return d;
+  }
+
+  // 4. Kickdown / Boost / hard acceleration (independent from regen)
+  if (cfg.syncAccel && (kdAct || boostOn || (gear == 4u && pedal >= 68u))) {
+    d.mode = 0u;
+    d.r = cfg.colAccel[0]; d.g = cfg.colAccel[1]; d.b = cfg.colAccel[2];
+    d.bri = (baseBri < 70u) ? 85u : baseBri;
+    strncpy(d.scene, kdAct ? "地板电加速" : boostOn ? "狂暴加速" : "急加速联动", sizeof(d.scene) - 1);
+    return d;
+  }
+
+  // 5. Strong regenerative braking (independent from acceleration)
+  if (cfg.syncRegen && gear == 4u && pwrKw > 18.0) {
+    d.mode = 0u;
+    d.r = cfg.colRegen[0]; d.g = cfg.colRegen[1]; d.b = cfg.colRegen[2];
+    strncpy(d.scene, "强动能回收", sizeof(d.scene) - 1);
+    return d;
+  }
+
+  // 6. NOA vs Autosteer AP (independent toggles & colors)
+  if (apAct) {
+    if (dasValid && dasSt >= 5u) {
+      if (cfg.syncNoa) {
+        d.mode = 0u;
+        d.r = cfg.colNoa[0]; d.g = cfg.colNoa[1]; d.b = cfg.colNoa[2];
+        strncpy(d.scene, "NOA 领航光效", sizeof(d.scene) - 1);
+        return d;
+      }
+    } else if (cfg.syncAp) {
+      d.mode = 0u;
+      d.r = cfg.colAp[0]; d.g = cfg.colAp[1]; d.b = cfg.colAp[2];
+      strncpy(d.scene, "AP 辅助光效", sizeof(d.scene) - 1);
+      return d;
+    }
+  }
+
+  // 7. Park welcome (independent from Reverse alert)
+  if (cfg.syncGearP && gear == 1u) {
+    d.mode = 0u;
+    d.r = cfg.colGearP[0]; d.g = cfg.colGearP[1]; d.b = cfg.colGearP[2];
     d.bri = (baseBri > 60u) ? 60u : baseBri;
-    strncpy(d.scene, "P 挡暖白迎宾", sizeof(d.scene) - 1);
+    strncpy(d.scene, "P 挡迎宾光效", sizeof(d.scene) - 1);
     return d;
   }
 
@@ -955,35 +1005,21 @@ static const char *ultraAmbStateZh(uint8_t st) {
 }
 
 static String ultraAmbientStatsJson() {
-  bool en, pwr, rel, sAp, sKd, sTrn, sGr, sSlp;
-  uint8_t protoCfg, mode, r, g, b, bri, eff, spd, atyp, st, liveR, liveG, liveB, liveBri, liveMode, scanCnt;
+  UltraAmbientConfig cfg{};
+  bool rel, storageFault;
+  uint8_t st, liveR, liveG, liveB, liveBri, liveMode, scanCnt;
   int16_t rssi;
-  char mac[20], nam[32], err[64], scene[32];
+  char err[64], scene[32];
   UltraAmbScanItem list[ULTRA_AMB_SCAN_MAX];
 
   portENTER_CRITICAL(&uAmbMux);
-  const bool storageFault=uAmbStorageFault;
-  en       = uAmbConfig.enabled;
-  pwr      = uAmbConfig.power;
+  storageFault = uAmbStorageFault;
+  cfg      = uAmbConfig;
   rel      = uAmbReleased;
-  protoCfg = uAmbConfig.protoCfg;
-  mode     = uAmbConfig.mode;
-  r        = uAmbConfig.r; g = uAmbConfig.g; b = uAmbConfig.b;
-  bri      = uAmbConfig.bri;
-  eff      = uAmbConfig.effect;
-  spd      = uAmbConfig.speed;
-  sAp      = uAmbConfig.syncAp;
-  sKd      = uAmbConfig.syncKd;
-  sTrn     = uAmbConfig.syncTurn;
-  sGr      = uAmbConfig.syncGear;
-  sSlp     = uAmbConfig.syncSleep;
-  atyp     = uAmbConfig.addrType;
   st       = uAmbConnState;
   rssi     = uAmbRssi;
   liveR    = uAmbLiveR; liveG = uAmbLiveG; liveB = uAmbLiveB;
   liveBri  = uAmbLiveBri; liveMode = uAmbLiveMode;
-  strncpy(mac, uAmbConfig.mac, sizeof(mac)); mac[sizeof(mac) - 1] = '\0';
-  strncpy(nam, uAmbConfig.name, sizeof(nam)); nam[sizeof(nam) - 1] = '\0';
   strncpy(err, uAmbLastErr, sizeof(err)); err[sizeof(err) - 1] = '\0';
   strncpy(scene, uAmbActiveScene, sizeof(scene)); scene[sizeof(scene) - 1] = '\0';
   scanCnt  = uAmbScanCount;
@@ -991,40 +1027,59 @@ static String ultraAmbientStatsJson() {
   memcpy(list, uAmbScanList, scanCnt * sizeof(UltraAmbScanItem));
   portEXIT_CRITICAL(&uAmbMux);
 
-  const uint8_t activeProto = ultraAmbResolveProto(protoCfg, nam);
-  char hexRgb[8], hexLive[8];
-  snprintf(hexRgb, sizeof(hexRgb), "#%02X%02X%02X", r, g, b);
+  const uint8_t activeProto = ultraAmbResolveProto(cfg.protoCfg, cfg.name);
+  auto fmtHex = [](char out[8], const uint8_t c[3]) {
+    snprintf(out, 8, "#%02X%02X%02X", c[0], c[1], c[2]);
+  };
+  char hexRgb[8], hexLive[8], hx[8];
+  snprintf(hexRgb, sizeof(hexRgb), "#%02X%02X%02X", cfg.r, cfg.g, cfg.b);
   snprintf(hexLive, sizeof(hexLive), "#%02X%02X%02X", liveR, liveG, liveB);
 
   String j;
-  j.reserve(1150);
+  j.reserve(1550);
   JsonWriterArduino jw(j);
   jw.boolean("ok", true);
-  jw.boolean("enabled", en);
-  jw.boolean("power", pwr);
+  jw.boolean("enabled", cfg.enabled != 0u);
+  jw.boolean("power", cfg.power != 0u);
   jw.boolean("released", rel);
   jw.boolean("connected", st == UAMB_READY);
-  jw.boolean("saveFailed",storageFault);
-  jw.boolean("synced", st==UAMB_READY && __atomic_load_n(&uAmbPushedValid,__ATOMIC_ACQUIRE));
+  jw.boolean("saveFailed", storageFault);
+  jw.boolean("synced", st == UAMB_READY && __atomic_load_n(&uAmbPushedValid, __ATOMIC_ACQUIRE));
   jw.u32("stateCode", st);
   jw.string("state", ultraAmbStateZh(st));
-  jw.u32("proto", protoCfg);
+  jw.u32("proto", cfg.protoCfg);
   jw.u32("activeProto", activeProto);
   jw.string("activeProtoName", ultraAmbProtoNameZh(activeProto));
-  jw.string("mac", mac);
-  jw.string("name", s3xyJsonEscape(nam));
-  jw.u32("addrType", atyp);
+  jw.string("mac", cfg.mac);
+  jw.string("name", s3xyJsonEscape(cfg.name));
+  jw.u32("addrType", cfg.addrType);
   jw.i32("rssi", rssi);
-  jw.u32("mode", mode);
+  jw.u32("mode", cfg.mode);
   jw.string("colorHex", hexRgb);
-  jw.u32("bri", bri);
-  jw.u32("effect", eff);
-  jw.u32("speed", spd);
-  jw.boolean("syncAp", sAp);
-  jw.boolean("syncKd", sKd);
-  jw.boolean("syncTurn", sTrn);
-  jw.boolean("syncGear", sGr);
-  jw.boolean("syncSleep", sSlp);
+  jw.u32("bri", cfg.bri);
+  jw.u32("effect", cfg.effect);
+  jw.u32("speed", cfg.speed);
+  // 9 independent sync toggles (+ legacy syncKd/syncGear compat)
+  jw.boolean("syncAp", cfg.syncAp != 0u);
+  jw.boolean("syncNoa", cfg.syncNoa != 0u);
+  jw.boolean("syncAccel", cfg.syncAccel != 0u);
+  jw.boolean("syncRegen", cfg.syncRegen != 0u);
+  jw.boolean("syncTurn", cfg.syncTurn != 0u);
+  jw.boolean("syncWink", cfg.syncWink != 0u);
+  jw.boolean("syncGearP", cfg.syncGearP != 0u);
+  jw.boolean("syncGearR", cfg.syncGearR != 0u);
+  jw.boolean("syncSleep", cfg.syncSleep != 0u);
+  jw.boolean("syncKd", (cfg.syncAccel || cfg.syncRegen));
+  jw.boolean("syncGear", (cfg.syncGearP || cfg.syncGearR));
+  // 8 independent trigger colors
+  fmtHex(hx, cfg.colAp);    jw.string("colAp", hx);
+  fmtHex(hx, cfg.colNoa);   jw.string("colNoa", hx);
+  fmtHex(hx, cfg.colAccel); jw.string("colAccel", hx);
+  fmtHex(hx, cfg.colRegen); jw.string("colRegen", hx);
+  fmtHex(hx, cfg.colTurn);  jw.string("colTurn", hx);
+  fmtHex(hx, cfg.colWink);  jw.string("colWink", hx);
+  fmtHex(hx, cfg.colGearP); jw.string("colGearP", hx);
+  fmtHex(hx, cfg.colGearR); jw.string("colGearR", hx);
   jw.string("scene", scene);
   jw.string("liveHex", hexLive);
   jw.u32("liveBri", liveBri);
