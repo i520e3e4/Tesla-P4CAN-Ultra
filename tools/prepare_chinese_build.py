@@ -12,6 +12,7 @@ def main():
     parser.add_argument('--project', type=Path, required=True)
     parser.add_argument('--destination', type=Path, required=True)
     parser.add_argument('--output-root', type=Path, required=True)
+    parser.add_argument('--language',choices=['en','zh-CN'],default='zh-CN')
     args = parser.parse_args()
     project = args.project.resolve()
     chinese = project / 'zh-CN/dashboard_source.zh-CN.html'
@@ -28,11 +29,12 @@ def main():
         } or (Path(directory) / name).resolve() in excluded]
 
     args.destination.mkdir(parents=True, exist_ok=True)
-    work = Path(tempfile.mkdtemp(prefix='zh-CN-', dir=args.destination.resolve()))
+    work = Path(tempfile.mkdtemp(prefix=args.language+'-', dir=args.destination.resolve()))
     sketch = work / sketches[0].stem
     shutil.copytree(project, sketch, ignore=ignore)
-    shutil.copyfile(chinese, sketch / 'dashboard_source.html')
-    subprocess.run([sys.executable, str(sketch / 'tools/build_dashboard.py')],
+    if args.language=='zh-CN':
+        shutil.copyfile(chinese, sketch / 'dashboard_source.html')
+    subprocess.run([sys.executable, str(sketch / 'tools/build_dashboard.py'),'--language',args.language],
                    check=True, stdout=subprocess.DEVNULL)
     print(sketch)
 

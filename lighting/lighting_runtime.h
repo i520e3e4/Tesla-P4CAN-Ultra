@@ -81,6 +81,8 @@ static void lightingObserve(uint8_t bus,uint32_t id,uint8_t dlc,const uint8_t *d
   }
   portEXIT_CRITICAL(&lightingSettingsMux);
 }
+static bool ultraWiperRequested(uint32_t now);
+static void ultraWiperSent();
 static void lightingService(){
   const uint32_t now=millis();
   if(!canTxBarrierMutex||xSemaphoreTake(canTxBarrierMutex,0)!=pdTRUE)return;
@@ -97,6 +99,8 @@ static void lightingService(){
   portENTER_CRITICAL(&blinkAMux);
   const bool blinkerBusy=activeTurn!=STALK_IDLE||blinkerTxRequestState.pendingDir!=0u;
   portEXIT_CRITICAL(&blinkAMux);
+  const bool wipe=ultraWiperRequested(now);
+  bool appliedWipe=false;
   CanFrame out={};out.bus=P4_BODY;bool send=false,stalkSend=false;uint8_t counter=0;bool requested=false;
   portENTER_CRITICAL(&lightingSettingsMux);
   auto &s=lightingState;
@@ -119,13 +123,17 @@ static void lightingService(){
     if(!beam)lightingAp1PushResetPure(s.train);
     else if(fresh||s.train.left!=0u)train=lightingAp1TopupDuePure(s.train,beam,fresh,lit,s.carPushMs!=0u&&uint32_t(now-s.carPushMs)<120u,s.carPushMs,now,LIGHTING_TOPUP_PROFILE_RETRY,&event);
     // Own four-frame train yields to normal blinker work; never replace a real stalk action.
-    if(train&&!blinkerBusy&&s.stalk.valid&&uint32_t(now-s.stalk.ms)<=200u&&uint32_t(now-s.lastStalkAttempt)>=10u&&((s.stalk.data[1]>>4)&3u)==0u&&(s.stalk.data[2]&15u)==0u){
+    const bool freshWipe=wipe && s.body.valid && uint32_t(now-s.body.ms)<=150u &&
+        (s.body.data[0]&0xf0u)!=0;
+    const bool pendingWipe=freshWipe && (!s.body.sent || (int32_t)(s.body.ms-s.body.sentMs)>0);
+    if(train&&!uStrobeRunning&&!blinkerBusy&&s.stalk.valid&&uint32_t(now-s.stalk.ms)<=200u&&uint32_t(now-s.lastStalkAttempt)>=10u&&((s.stalk.data[1]>>4)&3u)==0u&&(s.stalk.data[2]&15u)==0u){
       stalkSend=send=true;out.can_id=0x249u;out.can_dlc=4;memcpy(out.data,s.stalk.data,4);
       counter=(s.stalk.counter+1u)&15u;out.data[1]=(out.data[1]&0xc0u)|0x20u|counter;
       out.data[0]=leftStalkChecksumPure(out.data,counter);s.lastStalkAttempt=now;
-    }else if(s.body.valid&&uint32_t(now-s.body.ms)<=1500u&&uint32_t(now-s.lastBodyAttempt)>=20u&&(beam||requested||s.dynSent)){
+    }else if(s.body.valid&&uint32_t(now-s.body.ms)<=1500u&&uint32_t(now-s.lastBodyAttempt)>=20u&&(beam||requested||s.dynSent||pendingWipe)){
       send=true;out.can_id=0x3e9u;out.can_dlc=8;memcpy(out.data,s.body.data,8);
       // Preserve the car's brake request and all unrelated bits. No beam write on stop.
+      if(freshWipe){out.data[0]&=0x0fu;appliedWipe=true;}
       if(requested)lightingApplyDynamicBrakePure(out.data,true);
       if(beam)lightingApplyApForcedHighBeamPure(out.data,true,true);
       counter=(s.body.counter+1u)&15u;out.data[6]=(out.data[6]&15u)|(counter<<4);
@@ -134,7 +142,9 @@ static void lightingService(){
   }
   portEXIT_CRITICAL(&lightingSettingsMux);
   if(send){
+    if(appliedWipe && !ultraWiperRequested(millis())) {xSemaphoreGive(canTxBarrierMutex);return;}
     const esp_err_t result=p4CanSendFrame(&out);
+    if(result==ESP_OK && appliedWipe)ultraWiperSent();
     portENTER_CRITICAL(&lightingSettingsMux);
     if(result==ESP_OK){
       lightingTxOk++;auto &t=stalkSend?s.stalk:s.body;t.counter=counter;t.sent=true;t.sentMs=now;memcpy(t.last,out.data,out.can_dlc);

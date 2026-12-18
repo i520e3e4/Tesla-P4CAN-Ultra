@@ -45,11 +45,12 @@ foreach ($configuration in @(
     $revision = $revisions[$variant]
     $releaseName = "$firmwareName$languageSuffix"
     $compileSketch = $sketch
-    if ($configuration.Chinese -and !$DryRun) {
-        $prepared = & $python (Join-Path $sketch 'tools/prepare_chinese_build.py') --project $sketch --destination (Join-Path $destination 'work') --output-root $output
+    if (!$DryRun) {
+        $language = if ($configuration.Chinese) { 'zh-CN' } else { 'en' }
+        $prepared = & $python (Join-Path $sketch 'tools/prepare_chinese_build.py') --project $sketch --destination (Join-Path $destination 'work') --output-root $output --language $language
         if ($LASTEXITCODE -ne 0) {
             $failed += $buildId
-            Write-Host "FAILED: $buildId preparing Chinese dashboard" -ForegroundColor Red
+            Write-Host "FAILED: $buildId preparing dashboard" -ForegroundColor Red
             continue
         }
         $compileSketch = [string]($prepared | Select-Object -Last 1)

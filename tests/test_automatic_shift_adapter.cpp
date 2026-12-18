@@ -22,7 +22,7 @@ bool vehicleProfileSetupMode=false,vehicleProfileNvsError=false,canSubsystemBusy
 int activeVehicleProfile=3;bool p4CanOnline[3]={true,true,true};uint8_t p4CanState[3]={1,1,1};
 bool canUsbTxHeld(){return passive;}bool canUsbPassive(){return passive;}bool activeCanAIsBody(){return routeSupported;}bool activeCanBIsChassis(){return routeSupported;}
 struct CanFrame{uint8_t bus=255,can_dlc=0,data[8]={};uint32_t can_id=0;};CanFrame last;int sent=0,sendResult=0;
-int p4CanSendFrame(const CanFrame *f){assert(barrierHeld);assert(f->bus==0);last=*f;sent++;return sendResult;}
+int p4CanSendFrame(const CanFrame *f){assert(barrierHeld);for(auto &lock:locks)assert(!lock.second);assert(f->bus==0);last=*f;sent++;return sendResult;}
 std::vector<uint8_t> blob;bool writeOk=true;
 struct Preferences{bool begin(const char*,bool){return true;}bool isKey(const char*){return !blob.empty();}size_t getBytesLength(const char*){return blob.size();}size_t getBytes(const char*,void *out,size_t n){n=std::min(n,blob.size());memcpy(out,blob.data(),n);return n;}size_t putBytes(const char*,const void *in,size_t n){if(!writeOk)return 0;blob.assign((const uint8_t*)in,(const uint8_t*)in+n);return n;}void end(){}};
 class String:public std::string{public:using std::string::string;using std::string::operator+=;String(const std::string&s):std::string(s){}String &operator+=(unsigned long n){append(std::to_string(n));return *this;}String &operator+=(long n){append(std::to_string(n));return *this;}void toUpperCase(){for(char &c:*this)c=::toupper((unsigned char)c);}};

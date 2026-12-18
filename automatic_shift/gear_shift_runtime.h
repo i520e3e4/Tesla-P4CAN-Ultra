@@ -224,8 +224,8 @@ static inline void gearShiftServiceTick() {
   bool txFailed = false;
   CanFrame frame = {};
 
-  // Keep the receive observers stable while the one-shot action is built and
-  // submitted. p4CanSendFrame() is non-blocking; this critical section is short.
+  // Snapshot/consume a decision under the observer lock. The outer recovery
+  // barrier stays held, but no driver or queue call may run inside the spinlock.
   portENTER_CRITICAL(&gearHintDisplayMux);
   portENTER_CRITICAL(&gearShiftMux);
   cfg = gearShiftConfig;
@@ -305,13 +305,17 @@ static inline void gearShiftServiceTick() {
   gearShiftLastDecision = decision;
   if (gearShiftServiceCount != UINT32_MAX) ++gearShiftServiceCount;
   portEXIT_CRITICAL(&gearShiftMux);
+  const uint32_t revision=__atomic_load_n(&gearHintRevision,__ATOMIC_ACQUIRE);
+  portEXIT_CRITICAL(&gearHintDisplayMux);
 
   if (action.send) {
     frame.bus = P4_BODY;
     frame.can_id = action.canId;
     frame.can_dlc = action.dlc;
     memcpy(frame.data, action.data, sizeof(frame.data));
-    const esp_err_t result = p4CanSendFrame(&frame);
+    const bool stable=gearShiftProfileAvailable(cfg) &&
+        __atomic_load_n(&gearHintRevision,__ATOMIC_ACQUIRE)==revision;
+    const esp_err_t result = stable ? p4CanSendFrame(&frame) : (esp_err_t)-1;
     gearShiftLastTxResult = static_cast<int32_t>(result);
     gearShiftLastTxMs = now;
     txFailed = result != ESP_OK;
@@ -326,7 +330,6 @@ static inline void gearShiftServiceTick() {
       portEXIT_CRITICAL(&gearShiftMux);
     }
   }
-  portEXIT_CRITICAL(&gearHintDisplayMux);
 }
 
 // Caller owns the TX barrier during a recovery epoch transition.

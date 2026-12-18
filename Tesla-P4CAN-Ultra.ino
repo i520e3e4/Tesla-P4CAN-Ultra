@@ -79,7 +79,7 @@
 #include "text_format_arduino.h"
 #include "json_writer_arduino.h"
 
-#define FW_VERSION "v3.48.0-Ultra"
+#define FW_VERSION "v3.48.1-Ultra-rc1"
 
 #include "continuous_ap_fsm_pure.h"
 #include "p4can_core_state.h"
@@ -102,11 +102,13 @@
 #include "ultra_board_diag.h"
 #include "ultra_ambient_ble.h"
 #include "web_api.h"
+#include "ultra_recovery.h"
 #include "can_runtime.h"
 #include "can_usb_logger_task.h"
 
 void setup() {
   const int64_t bootStartUs = esp_timer_get_time();
+  eapNrStartUs=bootStartUs;
   const uint32_t diagnosticBootId = esp_random();
   p4TwaiDiagInit(diagnosticBootId);
   canDiagInit(diagnosticBootId);
@@ -166,13 +168,13 @@ void setup() {
       }
       vehicleProfileSetupMode = true;
     } else {
-      // CAN-First Fast-Boot: single CRC32 + FW_VERSION verified NVS blob brings up
-      // all 3 native TWAI controllers and fires cached 0x331 prime in ~3–8 ms,
-      // BEFORE full NVS config reads and ESP-Hosted C5/C6 Wi-Fi/BLE startup.
+      // Policy and wiring are authoritative even if deletion of the old blob failed.
+      canUsbLoadMode();
       UltraFastBootBlob fb{};
-      if (ultraFastBootTryLoad(fb)) {
-        ultraFastBootApply(fb);
+      if (ultraFastBootTryLoad(fb) && vehicleProfileLoadFromNvs() &&
+          p4CanGpioLoadAtBoot() && ultraFastBootMatches(fb)) {
         fastBootApplied = true;
+        uFastBootHit = uFastBootSnapshotOk = true;
 
         bool allCanReady = true;
         for (uint8_t bus = 0; bus < P4_CAN_COUNT; ++bus) {
@@ -187,15 +189,9 @@ void setup() {
         canTwaiResetErrorAlertWindow();
         canInitTime = millis();
         uBootCanReadyUs = (uint32_t)(esp_timer_get_time() - bootStartUs);
-        eapNrBootPrime();
-        if (eapNrBootPrimeOk) {
-          uBootPrimeUs = (uint32_t)(esp_timer_get_time() - bootStartUs);
-          uBootPrimeRecorded = true;
-        }
         bootCaptureMarkOnce(&bootCapCanInitDoneMs);
         canInstalledEarly = true;
       } else {
-        canUsbLoadMode();
         CheckedPreferences profileProbe;
         bool universalInitialized = false;
         uint8_t storedProfile = VEHICLE_PROFILE_NONE;
@@ -265,7 +261,7 @@ void setup() {
                 turnSignalVariantName(activeTurnSignalVariant));
 
   // Load authoritative feature configs. On fast-boot hits, all 3 CAN controllers
-  // are already online buffering RX in hardware FIFO and 0x331 has already been primed.
+  // are already online buffering RX. Do not transmit before real traffic.
   nvsSchemaRead();
   (void)(featureConfigMigrateToSchema2() && featureConfigMigrateToSchema3());
   featureCfgLoad();
@@ -355,11 +351,6 @@ void setup() {
     canTwaiResetErrorAlertWindow();
     canInitTime = millis();
     uBootCanReadyUs = (uint32_t)(esp_timer_get_time() - bootStartUs);
-    eapNrBootPrime();
-    if (eapNrBootPrimeOk) {
-      uBootPrimeUs = (uint32_t)(esp_timer_get_time() - bootStartUs);
-      uBootPrimeRecorded = true;
-    }
     bootCaptureMarkOnce(&bootCapCanInitDoneMs);
   }
   if (!recoveryStartCanTasks()) restartP4CanSafely();
@@ -417,6 +408,7 @@ void setup() {
 void loop() {
   ultraBoardDiagTick();
   eapNrServicePersistInLoop();
+  ultraDragSavePbIfDirty();
   webServerWatchdogTick();
 #if P4CAN_SERIAL_DIAGNOSTICS
   static unsigned long lastBeatLog = 0;

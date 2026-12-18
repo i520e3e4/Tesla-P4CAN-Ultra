@@ -1,0 +1,19 @@
+{
+  "version": "v3.48.1-Ultra-rc1",
+  "parent": "3fa1004137e022a78802420d0769e208669da374",
+  "files": {
+    "@sketch": "9d21259c331318f605bbd4a7388a66ddc1d56d7e4ed6c2fcf69bb456144e7ad8",
+    "auto_blinker_pure.h": "3ab9e31d08d10774ba297b6ca375b574732f2a5b84ad1a1368e930067c04a611",
+    "can_core.h": "b7bcb4bbca0bb30efbbd0c9cf5bbfc08036656561840a3d7016c9702f3364100",
+    "can_research_capture.h": "ff021185a286c6d6c465c010b057c1cc033bfc36f2390106be2976f7b69de53e",
+    "can_runtime.h": "902977c5c1b1d054f486330738fc981765dcdff16c16161da411218e1b2b1b79",
+    "can_usb_logger.h": "e22987862678a3434e2b72fca759b2c935fdc7eb7485d7ff7ca021613619fef4",
+    "nvs_keep_ble_reset_pure.h": "ca71b32ec3ca1c24c7c668799a25248962b73a87a469b20b494105dc5147c660",
+    "p4can_forward.h": "26d2fa58634a0313a4746ef68dd65fd982d269c0acd6edbd22293809e5a3b5f6",
+    "pin_config.h": "6806758d931d71bc307fa50d9bcde9d847ee10f7cea118dea7cd03528b0796d8",
+    "preheat_pure.h": "a566fa91cdb0021a931066c8cc0f414d2b49efb9e92964220355c8df5852a8eb",
+    "s3xy_ble.h": "410cfa2c8b7b60ea352ff44429fea4dcb09b7170ef5d7d30af4e3d029619c2aa",
+    "vehicle_logic.h": "2dd9b35d50b4f4f2998dcb94279d81ffddbba3e9da1baa475ff227fb549eece8",
+    "web_api.h": "1fae86fbad717489d7e351b9f980d9a0d59b9ad5056d20fbbc7a470fe5574e2a"
+  }
+}

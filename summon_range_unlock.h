@@ -34,6 +34,7 @@
 #define SRU_HEARTBEAT_MS      100u
 
 static portMUX_TYPE sruMux = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t sruCarEpoch=0,sruStockEpoch=0;
 static volatile bool     sruEnabled = false;
 static uint8_t           sruCarRaw[8] = {};
 static uint8_t           sruStockRaw[8] = {};
@@ -77,6 +78,7 @@ static bool sruSetEnabled(bool on) {
   if (saved) {
     portENTER_CRITICAL(&sruMux);
     sruEnabled = on;
+    sruCarValid=sruStockValid=false; sruStockEpoch=sruCarEpoch=0;
     portEXIT_CRITICAL(&sruMux);
   }
   xSemaphoreGive(canTxBarrierMutex);
@@ -130,7 +132,7 @@ static void sruObserve(uint8_t bus, uint32_t id, uint8_t dlc,
         lon < -180000000 || lon > 180000000) return;
     portENTER_CRITICAL(&sruMux);
     memcpy(sruCarRaw, data, 8);
-    sruCarMs = stamp;
+    sruCarEpoch=epoch; sruCarMs = stamp;
     sruCarValid = true;
     sruRx309++;
     portEXIT_CRITICAL(&sruMux);
@@ -154,11 +156,11 @@ static void sruObserve(uint8_t bus, uint32_t id, uint8_t dlc,
   portENTER_CRITICAL(&sruMux);
   memcpy(sruStockRaw, data, 8);
   sruStockBus = bus;
-  sruStockMs = stamp;
+  sruStockEpoch=epoch; sruStockMs = stamp;
   sruStockValid = true;
   sruRx3db++;
   enabled = sruEnabled;
-  carValid = sruCarValid;
+  carValid = sruCarValid && sruCarEpoch==epoch;
   carMs = sruCarMs;
   if (carValid) memcpy(carCopy, sruCarRaw, 8);
   portEXIT_CRITICAL(&sruMux);
@@ -173,7 +175,7 @@ static void sruObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     return;
   }
   if (!canTxAdministrativeHold && !canUsbPassive() && p4CanAllRunning() &&
-      epoch != 0u && epoch == canTxBarrierState.epoch &&
+      epoch != 0u && epoch == canTxBarrierState.epoch && sruEnabled && sruStockValid && sruCarValid &&
       (bus != p4CanBusB() || twaiNonSummonAdmissionOpen())) {
     CanFrame out = {};
     out.bus = bus;
@@ -198,7 +200,8 @@ static void sruTick() {
   if (activeProfileIsYl()) return;
   portENTER_CRITICAL(&sruMux);
   const bool enabled = sruEnabled;
-  const bool carValid = sruCarValid;
+  const uint32_t epoch=sruCarEpoch;
+  const bool carValid = sruCarValid && epoch && epoch==sruStockEpoch;
   const bool stockValid = sruStockValid;
   const uint32_t carMs = sruCarMs;
   const uint32_t stockMs = sruStockMs;
@@ -216,7 +219,7 @@ static void sruTick() {
 
   if (!canTxBarrierMutex || xSemaphoreTake(canTxBarrierMutex, 0) != pdTRUE) return;
   if (!canTxAdministrativeHold && !canUsbPassive() && p4CanAllRunning() &&
-      canTxBarrierState.epoch != 0u &&
+      canTxBarrierState.epoch == epoch && sruEnabled && sruStockValid && sruCarValid &&
       (bus != p4CanBusB() || twaiNonSummonAdmissionOpen())) {
     CanFrame out = {};
     out.bus = bus;

@@ -28,6 +28,7 @@ static void invalidateCanTxStateInternal(uint8_t invalidatedBusMask) {
                              xSemaphoreTake(canTxBarrierMutex, portMAX_DELAY) == pdTRUE;
   if (barrierLocked) {
     gearShiftInvalidateInputs();
+    ultraResetForCanRecovery();
     const uint8_t preserved = canTxPreservedFreshMaskPure(
         canTxBarrierState.freshMask, invalidatedBusMask, physicalFreshMask);
     canTxBarrierInvalidatePreservePure(canTxBarrierState, preserved);

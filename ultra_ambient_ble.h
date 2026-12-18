@@ -175,9 +175,11 @@ static uint8_t ultraAmbResolveProto(uint8_t cfgProto, const char *devName) {
   if (cfgProto >= UAMB_PROTO_BLE_7E && cfgProto <= UAMB_PROTO_DMX_7B) return cfgProto;
   char up[32];
   ultraAmbUpperCopy(devName, up, sizeof(up));
-  if (strstr(up, "DMX-02") || strstr(up, "DMX02") ||
-      strstr(up, "DMX-04") || strstr(up, "DMX04") ||
-      strstr(up, "CAR-02") || strstr(up, "CAR02")) {
+  // Normalize separators from BLE local names without changing the persisted display name.
+  size_t n=0;
+  for (size_t i=0;up[i];++i) if(up[i]!=' ' && up[i]!='-' && up[i]!='_')up[n++]=up[i];
+  up[n]=0;
+  if (strstr(up,"DMX02") || strstr(up,"DMX04") || strstr(up,"CAR02")) {
     return UAMB_PROTO_DMX_7B;
   }
   if (strstr(up, "DMX") || strstr(up, "LEDCAR")) {
@@ -246,6 +248,7 @@ static void ultraAmbientLoad() {
 }
 
 static bool ultraAmbientSaveConfig() {
+  if(canMaintenanceActive()) return false;
   bool en, pwr, sAp, sKd, sTrn, sGr, sSlp;
   uint8_t proto, mode, r, g, b, bri, eff, spd, atyp;
   char mac[20], nam[32];
@@ -271,24 +274,29 @@ static bool ultraAmbientSaveConfig() {
   Preferences p;
   if (!p.begin(ULTRA_AMB_NVS_NS, false)) return false;
   const uint32_t rgb = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
-  p.putBool("ambEn", en);
-  p.putBool("ambPwr", pwr);
-  p.putUChar("ambProto", proto);
-  p.putUChar("ambMode", mode);
-  p.putUInt("ambRgb", rgb);
-  p.putUChar("ambBri", bri);
-  p.putUChar("ambEff", eff);
-  p.putUChar("ambSpd", spd);
-  p.putBool("ambLkAp", sAp);
-  p.putBool("ambLkKd", sKd);
-  p.putBool("ambLkTrn", sTrn);
-  p.putBool("ambLkGr", sGr);
-  p.putBool("ambLkSlp", sSlp);
-  p.putUChar("ambATyp", atyp);
-  p.putString("ambMac", mac);
-  p.putString("ambName", nam);
+  bool ok=true;
+  ok=(p.putBool("ambEn", en)==1) && ok;
+  ok=(p.putBool("ambPwr", pwr)==1) && ok;
+  ok=(p.putUChar("ambProto", proto)==1) && ok;
+  ok=(p.putUChar("ambMode", mode)==1) && ok;
+  ok=(p.putUInt("ambRgb", rgb)==4) && ok;
+  ok=(p.putUChar("ambBri", bri)==1) && ok;
+  ok=(p.putUChar("ambEff", eff)==1) && ok;
+  ok=(p.putUChar("ambSpd", spd)==1) && ok;
+  ok=(p.putBool("ambLkAp", sAp)==1) && ok;
+  ok=(p.putBool("ambLkKd", sKd)==1) && ok;
+  ok=(p.putBool("ambLkTrn", sTrn)==1) && ok;
+  ok=(p.putBool("ambLkGr", sGr)==1) && ok;
+  ok=(p.putBool("ambLkSlp", sSlp)==1) && ok;
+  ok=(p.putUChar("ambATyp", atyp)==1) && ok;
+  const auto writeText=[&](const char *key,const char *value){
+    if (!*value) return !p.isKey(key) || p.remove(key);
+    return p.putString(key,value)==strlen(value);
+  };
+  ok=writeText("ambMac",mac) && ok;
+  ok=writeText("ambName",nam) && ok;
   p.end();
-  return true;
+  return ok;
 }
 
 static bool ultraAmbSend9(const uint8_t pkt[9]) {
@@ -418,7 +426,7 @@ static void ultraAmbSetErr(const char *msg) {
 static void ultraAmbDisconnect() {
   uAmbWriteChar = nullptr;
   uAmbNtfChar   = nullptr;
-  uAmbPushedValid = false;
+  __atomic_store_n(&uAmbPushedValid,false,__ATOMIC_RELEASE);
   uAmbConsecFail  = 0;
   if (uAmbClient && uAmbClient->isConnected()) {
     uAmbClient->disconnect();
@@ -426,6 +434,16 @@ static void ultraAmbDisconnect() {
   }
   uAmbBleDropped = false;
   uAmbRssi = -127;
+}
+
+// Caller owns P4BleLease. Clear all aliases before BLEDevice destroys its last client.
+static void ultraAmbBeforeHostStop() {
+  BLEClient *client=uAmbClient;
+  ultraAmbDisconnect();
+  uAmbClient=nullptr;
+  if (client && client!=s3xyLastCreatedClient) delete client;
+  uAmbConnState=UAMB_WAIT_NET;
+  __atomic_store_n(&uAmbForceSync,true,__ATOMIC_RELEASE);
 }
 
 static bool ultraAmbEnsureBleStack() {
@@ -539,7 +557,7 @@ static bool ultraAmbRunScan(bool autoBindFirst) {
   portEXIT_CRITICAL(&uAmbMux);
 
   if (autoBindFirst && bestIdx >= 0) {
-    (void)ultraAmbientSaveConfig();
+    if (!ultraAmbientSaveConfig()) ultraAmbSetErr("绑定仅本次有效，配置保存失败");
   }
   return cnt > 0;
 }
@@ -580,6 +598,7 @@ static bool ultraAmbConnectBound() {
 
   if (!uAmbClient) {
     uAmbClient = BLEDevice::createClient();
+    s3xyLastCreatedClient=uAmbClient;
     if (!uAmbClient) {
       ultraAmbSetErr("创建 BLE 客户端失败");
       uAmbConnState = UAMB_ERROR;
@@ -645,8 +664,8 @@ static bool ultraAmbConnectBound() {
     return false;
   }
 
-  uAmbPushedValid = false;
-  uAmbForceSync   = true;
+  __atomic_store_n(&uAmbPushedValid,false,__ATOMIC_RELEASE);
+  __atomic_store_n(&uAmbForceSync,true,__ATOMIC_RELEASE);
   uAmbReconnects++;
   uAmbConnState   = UAMB_READY;
   ultraAmbSetErr("");
@@ -724,6 +743,7 @@ static UltraAmbDesired ultraAmbComputeDesired(uint32_t now) {
   portEXIT_CRITICAL(&stateMux);
 
   portENTER_CRITICAL(&ultraBattMux);
+  ultraBatteryExpireLocked(millis());
   const double pwrKw  = uBatt132Seen ? ((uBattVoltMv / 1000.0) * (uBattCurrMa / 1000.0) / 1000.0) : 0.0;
   portEXIT_CRITICAL(&ultraBattMux);
 
@@ -787,44 +807,52 @@ static UltraAmbDesired ultraAmbComputeDesired(uint32_t now) {
 
 static void ultraAmbPushIfChanged(const UltraAmbDesired &want) {
   const bool protoChanged = uAmbPushedValid && (want.proto != uAmbLastPushed.proto);
-  const bool force = uAmbForceSync || !uAmbPushedValid || protoChanged;
-  uAmbForceSync = false;
+  const bool force = __atomic_exchange_n(&uAmbForceSync,false,__ATOMIC_ACQ_REL) || !uAmbPushedValid || protoChanged;
+  bool ok=true;
 
   if (!want.on) {
     if (force || uAmbLastPushed.on) {
       if (want.proto == UAMB_PROTO_BLE_7E) {
-        (void)ultraAmbCmdBrightness(want.proto, 0u);
+        ok=ultraAmbCmdBrightness(want.proto, 0u) && ok;
         vTaskDelay(pdMS_TO_TICKS(30));
       }
-      (void)ultraAmbCmdPower(want.proto, false);
+      ok=ultraAmbCmdPower(want.proto, false) && ok;
     }
   } else {
     if (force || !uAmbLastPushed.on) {
-      (void)ultraAmbCmdPower(want.proto, true);
+      ok=ultraAmbCmdPower(want.proto, true) && ok;
       vTaskDelay(pdMS_TO_TICKS(35));
     }
     if (force || !uAmbPushedValid || want.bri != uAmbLastPushed.bri || !uAmbLastPushed.on) {
-      (void)ultraAmbCmdBrightness(want.proto, want.bri);
+      ok=ultraAmbCmdBrightness(want.proto, want.bri) && ok;
       vTaskDelay(pdMS_TO_TICKS(30));
     }
     if (want.mode == 0u) {
       if (force || !uAmbPushedValid || uAmbLastPushed.mode != 0u ||
           want.r != uAmbLastPushed.r || want.g != uAmbLastPushed.g || want.b != uAmbLastPushed.b) {
-        (void)ultraAmbCmdRgb(want.proto, want.r, want.g, want.b);
+        ok=ultraAmbCmdRgb(want.proto, want.r, want.g, want.b) && ok;
       }
     } else {
       if (force || !uAmbPushedValid || uAmbLastPushed.mode != 1u || want.effect != uAmbLastPushed.effect) {
-        (void)ultraAmbCmdEffect(want.proto, want.effect);
+        ok=ultraAmbCmdEffect(want.proto, want.effect) && ok;
         vTaskDelay(pdMS_TO_TICKS(30));
       }
       if (force || !uAmbPushedValid || uAmbLastPushed.mode != 1u || want.speed != uAmbLastPushed.speed) {
-        (void)ultraAmbCmdSpeed(want.proto, want.speed);
+        ok=ultraAmbCmdSpeed(want.proto, want.speed) && ok;
       }
     }
   }
 
+  // Retry the entire scene on a partial write. Never claim a failed target is live.
+  static uint8_t failedScenes=0;
+  if (!ok) {
+    __atomic_store_n(&uAmbPushedValid,false,__ATOMIC_RELEASE);
+    if (++failedScenes>=3) {uAmbBleDropped=true;failedScenes=0;}
+    return;
+  }
+  failedScenes=0;
   uAmbLastPushed  = want;
-  uAmbPushedValid = true;
+  __atomic_store_n(&uAmbPushedValid,true,__ATOMIC_RELEASE);
 
   portENTER_CRITICAL(&uAmbMux);
   uAmbLiveR    = want.on ? want.r : 0u;
@@ -845,6 +873,10 @@ static void ultraAmbientTask(void *) {
   for (;;) {
     const uint32_t now = (uint32_t)millis();
 
+    P4BleLease lease;
+    if (!lease || p4BleHostDrainIsPending() || s3xyRuntimeStopIsPending()) {
+      lease.release(); vTaskDelay(pdMS_TO_TICKS(30)); continue;
+    }
     if (uAmbScanRequested) {
       uAmbScanRequested = false;
       const bool wasConn = (uAmbClient && uAmbClient->isConnected());
@@ -867,6 +899,7 @@ static void ultraAmbientTask(void *) {
       portENTER_CRITICAL(&uAmbMux);
       strncpy(uAmbActiveScene, released ? "已释放蓝牙（可供小程序连接）" : "未启用", sizeof(uAmbActiveScene) - 1);
       portEXIT_CRITICAL(&uAmbMux);
+      lease.release();
       vTaskDelay(pdMS_TO_TICKS(250));
       continue;
     }
@@ -888,16 +921,18 @@ static void ultraAmbientTask(void *) {
           if (retryBackoffMs < 12000u) retryBackoffMs += 3000u;
         }
       }
+      lease.release();
       vTaskDelay(pdMS_TO_TICKS(200));
       continue;
     }
 
-    if ((uint32_t)(now - lastPushMs) >= 120u || uAmbForceSync) {
+    if ((uint32_t)(now - lastPushMs) >= 120u || __atomic_load_n(&uAmbForceSync,__ATOMIC_ACQUIRE)) {
       lastPushMs = now;
       const UltraAmbDesired desired = ultraAmbComputeDesired(now);
       ultraAmbPushIfChanged(desired);
     }
 
+    lease.release();
     vTaskDelay(pdMS_TO_TICKS(60));
   }
 }
@@ -971,6 +1006,7 @@ static String ultraAmbientStatsJson() {
   jw.boolean("power", pwr);
   jw.boolean("released", rel);
   jw.boolean("connected", st == UAMB_READY);
+  jw.boolean("synced", st==UAMB_READY && __atomic_load_n(&uAmbPushedValid,__ATOMIC_ACQUIRE));
   jw.u32("stateCode", st);
   jw.string("state", ultraAmbStateZh(st));
   jw.u32("proto", protoCfg);

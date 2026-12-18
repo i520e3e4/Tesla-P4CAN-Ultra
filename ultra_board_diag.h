@@ -158,36 +158,43 @@ static bool ultraBoardTempInstallRange(bool highRange) {
   return true;
 }
 
+static void ultraBoardTempUnavailable() {
+  portENTER_CRITICAL(&uBoardMux);
+  uTempValid=false; uChipTempCx10=ULTRA_TEMP_INVALID_X10;
+  portEXIT_CRITICAL(&uBoardMux);
+}
 static void ultraBoardSampleTempNow() {
-  if (!uTempHandle) return;
+  if (!uTempHandle && !ultraBoardTempInstallRange(false) && !ultraBoardTempInstallRange(true)) {
+    ultraBoardTempUnavailable();return;
+  }
   float celsius = 0.0f;
   esp_err_t err = temperature_sensor_get_celsius(uTempHandle, &celsius);
-  if (err != ESP_OK && !uTempHighRange) {
+  if (err != ESP_OK) {
     // Out-of-range in hot cabin: switch to [20, 100]°C and retry immediately.
-    if (ultraBoardTempInstallRange(true)) {
+    if (ultraBoardTempInstallRange(!uTempHighRange)) {
       err = temperature_sensor_get_celsius(uTempHandle, &celsius);
     }
   }
-  if (err != ESP_OK || !isfinite(celsius) || celsius < -40.0f || celsius > 130.0f) return;
+  if (err != ESP_OK || !isfinite(celsius) || celsius < -40.0f || celsius > 130.0f) {ultraBoardTempUnavailable();return;}
 
   const int16_t tX10 = (int16_t)lroundf(celsius * 10.0f);
   portENTER_CRITICAL(&uBoardMux);
   uChipTempCx10 = tX10;
-  if (!uTempValid || tX10 > uChipPeakCx10) uChipPeakCx10 = tX10;
+  if (uChipPeakCx10==ULTRA_TEMP_INVALID_X10 || tX10 > uChipPeakCx10) uChipPeakCx10 = tX10;
   uTempValid = true;
   portEXIT_CRITICAL(&uBoardMux);
 
   // Hysteresis auto-ranging for optimal accuracy in both hot summer and cold winter.
   if (!uTempHighRange && tX10 >= 750) {
-    (void)ultraBoardTempInstallRange(true);
+    if (!ultraBoardTempInstallRange(true)) ultraBoardTempUnavailable();
   } else if (uTempHighRange && tX10 <= 620) {
-    (void)ultraBoardTempInstallRange(false);
+    if (!ultraBoardTempInstallRange(false)) ultraBoardTempUnavailable();
   }
 }
 
 static void ultraBoardTempInit() {
   if (!ultraBoardTempInstallRange(false)) {
-    (void)ultraBoardTempInstallRange(true);
+    if (!ultraBoardTempInstallRange(true)) ultraBoardTempUnavailable();
   }
   ultraBoardSampleTempNow();
   uTempLastSampleMs = (uint32_t)millis();
@@ -251,6 +258,7 @@ static uint16_t ultraBoardUsToTenthsMs(uint32_t us) {
 
 // Call once per boot AFTER CAN controllers & tasks are already running
 // (zero latency added to cold-boot CAN startup).
+static bool uBoardLogPersisted=false;
 static void ultraBoardRecordBoot() {
   const esp_reset_reason_t reason = esp_reset_reason();
   uBoardResetReason = (uint8_t)reason;
@@ -290,11 +298,12 @@ static void ultraBoardRecordBoot() {
   log.head = (uint8_t)((log.head + 1u) % ULTRA_BOARD_LOG_CAP);
   if (log.count < ULTRA_BOARD_LOG_CAP) log.count++;
 
-  (void)ultraBoardSaveLogToNvs(log);
+  const bool saved=ultraBoardSaveLogToNvs(log);
 
   portENTER_CRITICAL(&uBoardMux);
   uBoardLogCache  = log;
   uBoardLogLoaded = true;
+  uBoardLogPersisted=saved;
   portEXIT_CRITICAL(&uBoardMux);
 
   // Start fresh breadcrumb for the current session.
@@ -313,6 +322,7 @@ static bool ultraBoardClearLog() {
     portENTER_CRITICAL(&uBoardMux);
     uBoardLogCache  = log;
     uBoardLogLoaded = true;
+    uBoardLogPersisted=true;
     portEXIT_CRITICAL(&uBoardMux);
   }
   return ok;
@@ -364,6 +374,7 @@ static String ultraBoardStatsJson() {
   peakX10 = uChipPeakCx10;
   log     = uBoardLogCache;
   loaded  = uBoardLogLoaded;
+  const bool persisted=uBoardLogPersisted;
   portEXIT_CRITICAL(&uBoardMux);
 
   const uint32_t freeHeapKb = (uint32_t)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024u);
@@ -441,6 +452,6 @@ static String ultraBoardStatsJson() {
       j += row;
     }
   }
-  j += "]}";
+  j += persisted ? R"(],"logPersisted":true})" : R"(],"logPersisted":false})";
   return j;
 }

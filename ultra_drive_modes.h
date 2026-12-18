@@ -60,6 +60,14 @@ static volatile uint32_t uKdHoldStartMs = 0;
 static volatile uint8_t  uKdPedalPct = 0;
 static volatile uint8_t  uKdGear = 0;         // 1=P, 2=R, 3=N, 4=D
 static volatile uint16_t uKdSpeedKph = 0;
+static uint32_t uKdGearMs = 0, uKdSpeedMs = 0, uKdPedalMs = 0;
+static bool uKdStopped = false;
+// Parking and traction mode writers share this lock. Never call the driver inside it.
+static bool ultraAwayParkBusyLocked();
+static bool ultraDriveInputsFreshLocked(uint32_t now) {
+  return uKdGearMs && uKdSpeedMs && (uint32_t)(now-uKdGearMs)<=500u &&
+         (uint32_t)(now-uKdSpeedMs)<=500u;
+}
 static volatile bool     uKdBrakePressed = false;
 static volatile uint32_t uKdBrakeMs = 0;
 static volatile uint32_t uKdTriggers = 0;
@@ -101,6 +109,20 @@ static volatile uint32_t u293TxOk = 0;
 static volatile uint32_t uDrvTxOk = 0;
 static volatile uint32_t uDrvTxFail = 0;
 
+static bool ultraOwnsPowertrain() {
+  portENTER_CRITICAL(&ultraDrvMux);
+  const bool owned=uBoostOn || (uKdEnabled && uKdActive) || ultraAwayParkBusyLocked();
+  portEXIT_CRITICAL(&ultraDrvMux);
+  return owned;
+}
+static bool ultraOwnsChassis() {
+  portENTER_CRITICAL(&ultraDrvMux);
+  const bool owned=ultraAwayParkBusyLocked() || uSlipStartOn || uOffroadOn ||
+      uEspOffOn || (uTcRestoreUntilMs && (int32_t)(uTcRestoreUntilMs-millis())>0);
+  portEXIT_CRITICAL(&ultraDrvMux);
+  return owned;
+}
+
 static void ultraDriveLoad() {
   Preferences p;
   if (!p.begin(ULTRA_DRV_NS, true)) return;
@@ -135,9 +157,14 @@ static bool ultraDriveSaveKickdown(bool on, uint8_t preset, bool bst) {
   return ok;
 }
 
-static void ultraDriveSetModes(int slipStart, int offroad, int espOff, int boost) {
+static bool ultraDriveSetModes(int slipStart, int offroad, int espOff, int boost) {
   const uint32_t now = (uint32_t)millis();
   portENTER_CRITICAL(&ultraDrvMux);
+  if (((slipStart>0 || offroad>0 || espOff>0 || boost>0) && ultraAwayParkBusyLocked()) ||
+      (espOff>0 && (!ultraDriveInputsFreshLocked(now) || uKdGear!=1 || !uKdStopped))) {
+    portEXIT_CRITICAL(&ultraDrvMux);
+    return false;
+  }
   const bool wasTc = uSlipStartOn || uOffroadOn || uEspOffOn;
   if (slipStart >= 0) {
     uSlipStartOn = (slipStart != 0);
@@ -162,13 +189,14 @@ static void ultraDriveSetModes(int slipStart, int offroad, int espOff, int boost
     uBoostOn = (boost != 0);
   }
   portEXIT_CRITICAL(&ultraDrvMux);
+  return true;
 }
 
 // Compute effective drive mode currently applied to the vehicle:
 //   0 = 舒适 (Chill), 1 = 运动 (Sport/Standard), 2 = 狂暴 (Performance/Boost), 255 = 未知
 static uint8_t ultraDriveEffectiveModeSnapshot(uint8_t &stockOut) {
   portENTER_CRITICAL(&ultraDrvMux);
-  const uint8_t stock = uStockDriveMode;
+  const uint8_t stock = uStockDriveModeMs && (uint32_t)(millis()-uStockDriveModeMs)<=3000u ? uStockDriveMode:255;
   const bool kdAct = uKdEnabled && uKdActive;
   const bool kdBst = uKdUseBoost;
   const bool bst = uBoostOn;
@@ -191,6 +219,19 @@ static void ultraDriveSend334(const uint8_t *tpl, uint8_t dlc, bool forceBoost, 
   if (!canTxAdministrativeHold && !canUsbPassive() && p4CanAllRunning() &&
       epoch != 0u && epoch == canTxBarrierState.epoch &&
       (P4_BODY != p4CanBusB() || twaiNonSummonAdmissionOpen())) {
+    const uint32_t now = millis();
+    portENTER_CRITICAL(&stateMux);
+    const bool manual = !gateAPActive && !gateSummoning && r79ApDasFreshLocked(now) &&
+        dasStateManualPure(dasAutopilotStateValid,dasAutopilotState4);
+    portEXIT_CRITICAL(&stateMux);
+    portENTER_CRITICAL(&ultraDrvMux);
+    const bool kd = uKdEnabled && uKdActive && uKdGear==4 && uKdPedalMs &&
+        (uint32_t)(now-uKdPedalMs)<=500u && ultraDriveInputsFreshLocked(now) &&
+        !(uKdBrakePressed && (uint32_t)(now-uKdBrakeMs)<=500u);
+    const bool allow = manual && !ultraAwayParkBusyLocked() && (uBoostOn || kd) &&
+        forceBoost == (uBoostOn || uKdUseBoost);
+    portEXIT_CRITICAL(&ultraDrvMux);
+    if (!allow) { xSemaphoreGive(canTxBarrierMutex); return; }
     CanFrame out = {};
     out.bus = P4_BODY; // VehicleBus (CAN1) on both Standard 3/Y and Model Y L
     out.can_id = 0x334u;
@@ -244,13 +285,20 @@ static void ultraDriveObserve(uint8_t bus, uint32_t id, uint8_t dlc,
   // 0x257 ID257DIspeed on P4_BODY / P4_PARTY: DI_vehicleSpeed 12|12@1+ (0.08, -40)
   if ((bus == P4_BODY || bus == P4_PARTY) && id == 0x257u && dlc >= 4u) {
     const uint16_t raw = (uint16_t)(((data[1] >> 4) & 0x0Fu) | ((uint16_t)data[2] << 4));
-    if (raw >= 0xFFFu) return; // SNA
+    if (raw >= 0xFFFu) {
+      portENTER_CRITICAL(&ultraDrvMux);
+      uKdSpeedMs=0;uKdStopped=false;uKdActive=uKdHolding=false;uKdPreemptLeft=0;
+      portEXIT_CRITICAL(&ultraDrvMux);
+      return;
+    }
     int32_t kphX100 = (int32_t)raw * 8 - 4000;
     if (kphX100 < 0) kphX100 = 0;
     const uint16_t kph = (uint16_t)((kphX100 + 50) / 100);
     if (kph <= 350u) {
       portENTER_CRITICAL(&ultraDrvMux);
       uKdSpeedKph = kph;
+      uKdSpeedMs = ms;
+      uKdStopped = raw == 500u;
       portEXIT_CRITICAL(&ultraDrvMux);
     }
     return;
@@ -259,18 +307,26 @@ static void ultraDriveObserve(uint8_t bus, uint32_t id, uint8_t dlc,
   // 0x118 ID118DriveSystemStatus on P4_BODY / P4_CHASSIS
   if ((bus == P4_BODY || bus == P4_CHASSIS) && id == 0x118u && dlc == 8u) {
     const uint8_t gear = (uint8_t)((data[2] >> 5) & 0x07u);
-    if (gear == 0u || gear == 7u || data[4] == 255u) return;
+    if (gear<1u || gear>4u || data[4]==255u) {
+      portENTER_CRITICAL(&ultraDrvMux);
+      uKdGear=gear>=1u && gear<=4u ? gear : 0u;
+      uKdGearMs=uKdGear ? ms : 0u;
+      uKdPedalMs=0; uKdPedalPct=0; uKdActive=uKdHolding=false; uKdPreemptLeft=0;
+      memset(uPedalHist,0,sizeof(uPedalHist));
+      portEXIT_CRITICAL(&ultraDrvMux);
+      return;
+    }
     const bool brk118 = (((data[2] >> 3) & 0x03u) == 1u);
     const uint16_t pctRaw = (uint16_t)((uint16_t)data[4] * 4u + 5u) / 10u;
     const uint8_t pct = pctRaw > 100u ? 100u : (uint8_t)pctRaw;
 
     portENTER_CRITICAL(&stateMux);
-    const bool apOn = gateAPActive;
+    const bool apOn = gateAPActive || gateSummoning;
     portEXIT_CRITICAL(&stateMux);
 
     portENTER_CRITICAL(&ultraDrvMux);
     const UltraKdPresetSpec sp = ultraKdPresetSpec(uKdPreset);
-    uKdGear = gear;
+    uKdGear = gear; uKdGearMs=ms; uKdPedalMs=ms;
     uKdPedalPct = pct;
 
     // Record pedal sample every >= 35 ms into 8-slot history (~280 ms window)
@@ -289,7 +345,7 @@ static void ultraDriveObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     const uint8_t delta200 = pct >= minRecent ? (uint8_t)(pct - minRecent) : 0u;
     const bool brakeActive = brk118 || (uKdBrakePressed && (uint32_t)(ms - uKdBrakeMs) <= 500u);
 
-    if (!uKdEnabled || gear != 4u || apOn || brakeActive) {
+    if (!uKdEnabled || gear != 4u || apOn || brakeActive || ultraAwayParkBusyLocked() || !ultraDriveInputsFreshLocked(ms)) {
       uKdActive = false;
       uKdHolding = false;
       uKdPreemptLeft = 0;
@@ -346,14 +402,17 @@ static void ultraDriveObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     const bool isEcho = (u293LastTxMs != 0u && (uint32_t)(ms - u293LastTxMs) <= 120u &&
                          memcmp(data, u293LastTx, 6u) == 0);
     const bool slip = uSlipStartOn, off = uOffroadOn, esp = uEspOffOn;
+    const bool blocked = ultraAwayParkBusyLocked() ||
+        (esp && (!ultraDriveInputsFreshLocked(ms) || !uKdStopped || uKdGear!=1));
     const bool restoring = (uTcRestoreUntilMs != 0u && (int32_t)(uTcRestoreUntilMs - ms) > 0);
     if (uTcRestoreUntilMs != 0u && !restoring) uTcRestoreUntilMs = 0u;
     portEXIT_CRITICAL(&ultraDrvMux);
-    if (isEcho || (!slip && !off && !esp && !restoring)) return;
+    if (blocked || isEcho || (!slip && !off && !esp && !restoring)) return;
 
     // Never override traction control during AP or Summon
     portENTER_CRITICAL(&stateMux);
-    const bool apOrSummon = gateAPActive || gateSummoning;
+    const bool apOrSummon = gateAPActive || gateSummoning || !r79ApDasFreshLocked(ms) ||
+        !dasStateManualPure(dasAutopilotStateValid,dasAutopilotState4);
     portEXIT_CRITICAL(&stateMux);
     if (apOrSummon) return;
 
@@ -361,7 +420,13 @@ static void ultraDriveObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     if (!restoring && ((data[0] >> 2) & 0x07u) == targetTc) return;
 
     if (!canTxBarrierMutex || xSemaphoreTake(canTxBarrierMutex, 0) != pdTRUE) return;
-    if (!canTxAdministrativeHold && !canUsbPassive() && p4CanAllRunning() &&
+    portENTER_CRITICAL(&ultraDrvMux);
+    const bool unchanged=!ultraAwayParkBusyLocked() && slip==uSlipStartOn &&
+        off==uOffroadOn && esp==uEspOffOn && (!esp || (uKdGear==1 && uKdStopped &&
+        ultraDriveInputsFreshLocked(millis())));
+    portEXIT_CRITICAL(&ultraDrvMux);
+    if (unchanged && !gateAPActive && !gateSummoning &&
+        !canTxAdministrativeHold && !canUsbPassive() && p4CanAllRunning() &&
         epoch != 0u && epoch == canTxBarrierState.epoch &&
         (P4_BODY != p4CanBusB() || twaiNonSummonAdmissionOpen())) {
       CanFrame out = {};
@@ -428,6 +493,11 @@ static void ultraDriveTick() {
   uint8_t dlc = 0;
   bool fire = false, forceBoost = false;
   portENTER_CRITICAL(&ultraDrvMux);
+  if (gateAPActive || gateSummoning || ultraAwayParkBusyLocked() ||
+      !ultraDriveInputsFreshLocked(now) || !uKdPedalMs || (uint32_t)(now-uKdPedalMs)>500u) {
+    uKdActive=uKdHolding=false;
+    uKdPreemptLeft=0;
+  }
   if (uKdPreemptLeft > 0u && uKdActive && u334TplDlc == 8u &&
       (uint32_t)(now - u334TplMs) <= 3000u &&
       (uKdPreemptLastMs == 0u || (uint32_t)(now - uKdPreemptLastMs) >= 20u)) {

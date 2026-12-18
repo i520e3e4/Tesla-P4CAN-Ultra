@@ -49,12 +49,15 @@ static void ultraWifiTouch() {
   uWifiLastActiveMs = (uint32_t)millis();
 }
 
-static void ultraWifiSleepNow() {
-  if (uWifiAsleep) return;
-  uWifiAsleep = true;
+static bool uWifiSleepFailed=false;
+static bool ultraWifiSleepNow() {
+  if (uWifiAsleep) return true;
   // Safe on ESP-Hosted: stop AP without tearing down Hosted/BLE transport.
-  WiFi.softAPdisconnect(false);
+  uWifiAsleep=WiFi.softAPdisconnect(false);
+  uWifiSleepFailed=!uWifiAsleep;
+  if(!uWifiAsleep){ultraWifiTouch();return false;}
   P4CAN_SERIAL_PRINTLN("[Ultra WiFi] AP entered power-save sleep (auto-restores next boot)");
+  return true;
 }
 
 static void ultraWifiSleepTick() {
@@ -83,6 +86,7 @@ static String ultraWifiSleepStatsJson() {
   jw.boolean("enabled", uWifiSleepEnabled);
   jw.u32("minutes", uWifiSleepMin);
   jw.boolean("asleep", uWifiAsleep);
+  jw.boolean("sleepFailed",uWifiSleepFailed);
   jw.u32("clients", clients);
   jw.u32("remainSec", remainSec);
   jw.finish();

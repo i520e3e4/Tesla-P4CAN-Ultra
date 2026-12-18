@@ -1,11 +1,22 @@
-# Tesla-P4CAN-Ultra (`v3.48.0-Ultra`)
+# Tesla-P4CAN-Ultra (`v3.48.1-Ultra-rc1`)
+
+当前工作区是修复候选版。下方 v3.48.0 的功能描述与 firmware 目录中的旧镜像仅供历史参考。旧镜像不包含本轮修复，勿将其用作本版验收依据。
+
+## 候选版行为变化
+
+- 车辆安全相关功能只适合隔离台架验证。驾驶员必须持续监护。等待泊入时不输出，需有本次会话的车位、停稳和就绪反馈。挂 P 后还要核对车辆完成信号。关闭和故障时停止覆盖，不回放旧车门和座椅信息，不保证落锁。
+- 启动时重新读取被动模式、车型和有效 GPIO。缺少底盘流量时不补发。Model Y L 的 CAN 2 保持硬件只听，页面明确标记不支持的控制项。默认底盘引脚为 22/23，已有自定义记录仍优先。
+- 两种功能重置都覆盖 Ultra 设置。仅重置功能时保留灯带绑定、成绩和重启记录。保留 S3XY 的配置重置会清除 Ultra 数据。USB 只读标志和接线记录独立保留。
+- 默认构建嵌入中文仪表盘。英文由独立副本的 `tools/build_dashboard.py --language en` 生成，保留原有英文功能范围。C5 与 C6 的编译依赖分别校验，记录在 `tools/hosted_sdk_3.3.12.json`。编译后对构建目录的 ELF 运行 `python3 tools/verify_p4_crypto.py --elf <文件>`。
+- 运行 `python3 tools/run_regression.py --logs <项目外目录>`。需 C++17、Python 和 Node 的 Playwright、Chromium、PowerShell 以及 Python 命令。macOS 默认使用 UBSan。两个网页语言版本分开验证。
+
 
 > **Freedom404** · Developer: **lipanlp**
 > 基于 ESP32-P4 + 3× SN65HVD230（原生三路 TWAI CAN）的特斯拉车控与辅助驾驶增强固件。
 
 ---
 
-## 核心功能与本版强化（v3.48.0-Ultra）
+## 历史版本说明（v3.48.0-Ultra）
 
 1. **Ultra 专属强化套件（v3.48.0-Ultra · 三路互斥锁重入根治 + 离车自动泊入 + WebServer 防卡死版）**
    - **三路核心功能非递归互斥锁重入彻底修复 + X170 常电休眠安全**（`eap_anti_restart.h` / `ultra_strobe.h` / `summon_range_unlock.h` / `service_settings.h`）：

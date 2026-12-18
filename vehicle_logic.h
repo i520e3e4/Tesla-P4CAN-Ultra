@@ -1784,7 +1784,10 @@ static uint8_t ui334Checksum(const uint8_t *data) {
 // Mode changes get one best-effort immediate 0x334 TX from the newest real
 // stock template, then the existing stock-follow overlay remains authoritative.
 // The immediate path never bypasses CAN recovery, AP ownership or Summon gates.
+static bool ultraOwnsPowertrain();
+static bool ultraOwnsChassis();
 static bool pedalMapTransmitImmediateFromCache(uint8_t targetRaw) {
+  if (ultraOwnsPowertrain()) return false;
   if (!activeProfilePedalMapSupported() || !pedalMapRawSelectablePure(targetRaw)) return false;
   const uint32_t now = (uint32_t)millis();
   uint8_t stockData[8] = {};
@@ -1955,6 +1958,7 @@ static bool pedalMapObserveAndPrepare(const uint8_t *srcData, uint8_t dlc, uint8
   active=pedalMapSession.active; target=pedalMapSession.targetRaw;
   portEXIT_CRITICAL(&pedalMapMux);
 
+  if (!apDriveProfile && ultraOwnsPowertrain()) return false;
   if (apDriveProfile) {
     uint8_t apRegen;
     portENTER_CRITICAL(&stateMux);
@@ -2186,14 +2190,17 @@ static bool blinkerTxSetMode(uint8_t requested) {
   return true;
 }
 
+static uint32_t blinkLegacyWinkOwner=0;
 static bool requestBlinkerTx(uint8_t dir, uint8_t source,
-                             uint32_t eventToken, uint32_t now) {
+                             uint32_t eventToken, uint32_t now, bool wink=false) {
   portENTER_CRITICAL(&blinkAMux);
   const uint8_t effective = blinkerTxMode;
-  const bool accepted = effective == BLINKER_TX_MODE_SINGLE_PURE
+  const bool conflicting=wink && (activeTurn!=STALK_IDLE || blinkerTxRequestState.pendingDir!=0);
+  const bool accepted = conflicting ? false : effective == BLINKER_TX_MODE_SINGLE_PURE
       ? blinkerTxArmPure(blinkerTxRequestState, dir, source, eventToken, now)
       : blinkerLegacyStartLocked(dir, source, now);
   if (accepted) {
+    if(effective!=BLINKER_TX_MODE_SINGLE_PURE) blinkLegacyWinkOwner=wink?eventToken:0;
     blinkerTxRequestCount++;
     blinkerTxRecordLocked(dir, source, 1);
   } else {
@@ -3227,6 +3234,7 @@ static void uiAutoLaneChangeObserveAndInjectCanA(const struct CanFrame &src) {
     targetBus = uiAutoLaneChangeTargetBus;
     portEXIT_CRITICAL(&autoLc293Mux);
     if (!enabled) return;
+    if (ultraOwnsChassis()) return;
     if (!uiAutoLaneChangeBusAllowedPure(targetBus, UI_AUTO_LC_BUS_A_PURE)) return;
     if (!uiAutoLaneChangeGateOpen()) {
         portENTER_CRITICAL(&autoLc293Mux); uiAutoLaneChangeGateBlockedA++; portEXIT_CRITICAL(&autoLc293Mux);
@@ -3273,6 +3281,7 @@ static void uiAutoLaneChangeObserveAndInjectCanB(const twai_message_t &src) {
     targetBus = uiAutoLaneChangeTargetBus;
     portEXIT_CRITICAL(&autoLc293Mux);
     if (!enabled) return;
+    if (ultraOwnsChassis()) return;
     if (!uiAutoLaneChangeBusAllowedPure(targetBus, UI_AUTO_LC_BUS_B_PURE)) return;
     if (!uiAutoLaneChangeGateOpen()) {
         portENTER_CRITICAL(&autoLc293Mux); uiAutoLaneChangeGateBlockedB++; portEXIT_CRITICAL(&autoLc293Mux);
@@ -4880,6 +4889,13 @@ static esp_err_t tlsscTransmitGuarded(const twai_message_t *out,
 
 #include "fsd_settings.h"
 #include "service_settings.h"
+#include "eap_anti_restart.h"  // EAP anti-restart: cached 0x331 replay for TLSSC Restore
+#include "summon_range_unlock.h"  // Infinite-range summon: 0x309 -> 0x3DB coordinate replace
+#include "ultra_drive_modes.h"    // Kickdown + Off-Road + ESP Off + Boost
+#include "ultra_battery_health.h" // Passive BMS Battery Health / SoH monitor
+#include "ultra_wifi_sleep.h"     // Safe Wi-Fi AP auto-sleep for ESP-Hosted
+#include "ultra_strobe.h"         // High-beam 0x249 70 ms strobe
+#include "ultra_can_inspector.h"  // Visual Chinese CAN frame inspector
 
 static void injectTLSSC(const twai_message_t &src) {
     const uint32_t now = (uint32_t)millis();

@@ -2,21 +2,8 @@
 // ─────────────────────────────────────────────────────────────
 // Tesla-P4CAN-Ultra — Walk-Away Autopark (Experimental, Closed-Course Only)
 //
-// Full state-machine implementation fixing all common AwayPark pitfalls:
-//   1. Session-only arming: ALWAYS boots OFF; auto-disarms after 120 s idle.
-//   2. Strictly phase-gated simulation (0x30A, 0x3A1, 0x3C2, 0x102, 0x2E1):
-//      only echoes occupant/buckle/door-closed overrides during ARMED/BEGIN/PARKING,
-//      and executes a non-blocking 3-pass stock-frame restoration upon DONE /
-//      ABORT / FAULT / DISABLE so Walk-Away Door Lock locks normally.
-//   3. Per-session TX stall tracking: resets uApSessionTxOk & uApLastTxMs on every
-//      new Begin so repeated runs never false-trip TX_STALL.
-//   4. Complete 0x3C2 (seat/buckle switch), 0x102 (driver door latch), and 0x2E1
-//      (closure/door open) observation + immediate single-echo override.
-//   5. Automatic return to IDLE after ABORTING (1 s) and FAULT (3 s), plus
-//      automatic master disarm 1.5 s after DONE + stock restoration.
-//   6. Multi-bus safe across BODY / CHASSIS / PARTY (+ HW2.5 0x39B DAS fallback).
-//   7. Zero delay() in CAN tasks and zero canTxBarrierMutex re-entry.
-// ─────────────────────────────────────────────────────────────
+// Session authorization uses fresh telemetry, never the compatibility PARK flag.
+// ARMED is passive. Transport admission alone does not confirm vehicle movement.
 
 #include <Arduino.h>
 
@@ -39,7 +26,8 @@ enum UapReason : uint8_t {
   UAP_REASON_TIMEOUT     = 5u,
   UAP_REASON_STOCK_LOST  = 6u,
   UAP_REASON_TX_STALL    = 7u,
-  UAP_REASON_DRIVE_MODE  = 8u
+  UAP_REASON_DRIVE_MODE  = 8u,
+  UAP_REASON_FEEDBACK = 9u, UAP_REASON_PENDING = 10u
 };
 
 static constexpr uint8_t  UAP_REQ_NONE             = 0u;
@@ -47,7 +35,6 @@ static constexpr uint8_t  UAP_REQ_BEGIN            = 12u;
 static constexpr uint8_t  UAP_REQ_ABORT            = 7u;
 
 static constexpr uint32_t UAP_STOCK_FRESH_MS       = 600u;
-static constexpr uint32_t UAP_STOCK_LOST_FAULT_MS  = 2000u;
 static constexpr uint32_t UAP_DAS_FRESH_MS         = 1000u;
 static constexpr uint32_t UAP_SLOT_FRESH_MS        = 1500u;
 static constexpr uint32_t UAP_SIM_FRESH_MS         = 2500u;
@@ -59,8 +46,6 @@ static constexpr uint32_t UAP_ENABLE_TIMEOUT_MS    = 120000u;
 static constexpr uint32_t UAP_ABORT_HOLD_MS        = 1000u;
 static constexpr uint32_t UAP_FAULT_RECOVER_MS     = 3000u;
 static constexpr uint32_t UAP_DONE_DISARM_MS       = 1500u;
-static constexpr uint32_t UAP_RESTORE_INTERVAL_MS  = 20u;
-static constexpr uint8_t  UAP_RESTORE_PASSES       = 3u;
 
 struct UapFrameCache {
   bool     valid;
@@ -70,7 +55,9 @@ struct UapFrameCache {
   uint8_t  data[8];
 };
 
-static portMUX_TYPE uApMux = portMUX_INITIALIZER_UNLOCKED;
+static portMUX_TYPE &uApMux = ultraDrvMux;
+static uint32_t uApLastAcceptedMs=0, uApStartedMs=0;
+static bool uApMotionSeen=false;
 
 static volatile bool     uApEnabled          = false;
 static volatile uint32_t uApEnabledAtMs      = 0u;
@@ -92,12 +79,8 @@ static volatile uint32_t uApSimTxFail        = 0u;
 static volatile uint32_t uApRestoreCount     = 0u;
 static volatile int32_t  uApLastErr          = 0;
 
-// Non-blocking stock-frame restoration state (runs in ultraAwayParkTick, 0 delay)
-static volatile uint8_t  uApRestoreRemain    = 0u;
-static volatile uint32_t uApRestoreNextMs    = 0u;
-
-// Park completion secondary guard (detects shift back to P after moving)
-static volatile bool     uApSawNonPark       = false;
+// Release means ceasing overrides. Never replay old door or seat data.
+static uint32_t uApEpoch=0;
 static volatile uint32_t uApParkConfirmMs    = 0u;
 
 // Observed telemetry
@@ -211,35 +194,56 @@ static inline bool uApPatch2e1(uint8_t *d, uint8_t dlc) {
   return true;
 }
 
+static bool ultraAwayParkBusyLocked() {
+  return uApEnabled && (uApPhase==UAP_ARMED || uApPhase==UAP_BEGIN ||
+                         uApPhase==UAP_PARKING || uApPhase==UAP_ABORTING);
+}
+static bool uApModeConflictLocked() {
+  return uSlipStartOn || uOffroadOn || uEspOffOn || uBoostOn || uKdActive;
+}
+static bool uApFeedbackLocked(uint32_t now) {
+  return uApDasMs && (uint32_t)(now-uApDasMs)<=UAP_DAS_FRESH_MS &&
+      ultraDriveInputsFreshLocked(now) && !uApModeConflictLocked();
+}
+static bool uApReadyLocked(uint32_t now) {
+  return uApFeedbackLocked(now) && uApDasReady && !uApDasParked &&
+      uKdStopped && uKdGear!=3 && uApSlotMs && (uint32_t)(now-uApSlotMs)<=UAP_SLOT_FRESH_MS;
+}
 static inline bool uApSimActiveLocked() {
-  return uApEnabled &&
-      (uApPhase == UAP_ARMED || uApPhase == UAP_BEGIN || uApPhase == UAP_PARKING);
+  const uint32_t now=millis();
+  return uApEnabled && uApPhase==UAP_PARKING && uApMotionSeen && !uApDasParked &&
+      uKdGear!=1 && uApFeedbackLocked(now) && uApSessionTxOk &&
+      (uint32_t)(now-uApLastAcceptedMs)<=UAP_TX_STALL_MS;
 }
 
 static inline bool ultraAwayParkIsActive() {
   portENTER_CRITICAL(&uApMux);
-  const bool a = uApEnabled &&
-      (uApPhase == UAP_BEGIN || uApPhase == UAP_PARKING || uApPhase == UAP_ABORTING);
+  const bool a = ultraAwayParkBusyLocked();
   portEXIT_CRITICAL(&uApMux);
   return a;
 }
 
-static inline void uApScheduleRestoreLocked(uint32_t now) {
-  uApRestoreRemain = UAP_RESTORE_PASSES;
-  uApRestoreNextMs = now ? now : 1u;
-}
-
 // Safe single-frame transmit helper: NEVER calls canTxEpochSnapshot() inside lock!
 static esp_err_t uApSendFrameSafe(uint8_t bus, uint32_t id, uint8_t dlc,
-                                  const uint8_t *data, TickType_t waitTicks = 0) {
+                                  const uint8_t *data, uint32_t session, uint8_t request=UAP_REQ_NONE) {
   if (bus >= P4_CAN_COUNT || dlc < 1u || dlc > 8u || !data || id == 0x331u) {
     return ESP_ERR_INVALID_ARG;
   }
-  if (!canTxBarrierMutex || xSemaphoreTake(canTxBarrierMutex, waitTicks) != pdTRUE) {
+  if (!canTxBarrierMutex || xSemaphoreTake(canTxBarrierMutex, 0) != pdTRUE) {
     return ESP_ERR_TIMEOUT;
   }
   esp_err_t err = ESP_ERR_INVALID_STATE;
-  if (!canTxAdministrativeHold && !canUsbPassive() && p4CanAllRunning() &&
+  const uint32_t now=millis();
+  portENTER_CRITICAL(&uApMux);
+  const bool current=session==uApSession && uApEpoch==canTxBarrierState.epoch;
+  const bool authorized=current && (id!=0x293u ? uApSimActiveLocked() :
+      (request==UAP_REQ_ABORT ? (uApPhase==UAP_ABORTING || !uApEnabled) :
+        uApEnabled && request==uApRequest && uApFeedbackLocked(now) && !uApDasParked &&
+        ((uApPhase==UAP_BEGIN && uApReadyLocked(now)) || uApPhase==UAP_PARKING) &&
+        (int32_t)(now-uApDeadlineMs)<0 &&
+        (uint32_t)(now-(uApSessionTxOk?uApLastAcceptedMs:uApStartedMs))<UAP_TX_STALL_MS));
+  portEXIT_CRITICAL(&uApMux);
+  if (authorized && !canTxAdministrativeHold && !canUsbPassive() && p4CanAllRunning() &&
       canTxBarrierState.epoch != 0u &&
       (bus != p4CanBusB() || twaiNonSummonAdmissionOpen())) {
     CanFrame out = {};
@@ -283,17 +287,23 @@ static bool uApAny293FreshLocked(uint32_t now, uint32_t maxAgeMs) {
 }
 
 static void uApSend293Now(uint8_t bus, const uint8_t stock[8], uint8_t req,
-                          uint8_t dir, uint32_t now) {
+                          uint8_t dir, uint32_t now, uint32_t session) {
   uint8_t payload[8];
   memcpy(payload, stock, 8u);
   if (!uApPatch293(payload, 8u, req, dir)) return;
-  const esp_err_t err = uApSendFrameSafe(bus, 0x293u, 8u, payload, 0);
+  const esp_err_t err = uApSendFrameSafe(bus, 0x293u, 8u, payload, session,req);
   portENTER_CRITICAL(&uApMux);
+  if (session!=uApSession || req==UAP_REQ_ABORT) {
+    if (err==ESP_OK) uApTxOk++; else uApTxFail++;
+    portEXIT_CRITICAL(&uApMux);
+    return;
+  }
   uApLastTxMs = now ? now : 1u;
   uApLastErr = (err == ESP_OK) ? 0 : (int32_t)err;
   if (err == ESP_OK) {
     uApTxOk++;
     uApSessionTxOk++;
+    uApLastAcceptedMs=now;
   } else {
     uApTxFail++;
   }
@@ -306,6 +316,7 @@ static void ultraAwayParkObserve(uint8_t bus, uint32_t id, uint8_t dlc,
                                  const uint8_t *data, uint32_t ms) {
   if (!data || bus >= P4_CAN_COUNT || dlc < 4u || dlc > 8u) return;
   const uint32_t stamp = ms ? ms : 1u;
+  uint32_t session=0;
 
   // 1. 0x399 / 0x39B DAS_status: ready / parked / waitBrake feedback
   if ((id == 0x399u || id == 0x39Bu) && dlc >= 6u) {
@@ -327,7 +338,7 @@ static void ultraAwayParkObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     if (valid) {
       uApSlotType = (uint8_t)(data[0] & 0x03u);
       uApSlotMs = stamp;
-    }
+    } else { uApSlotMs=0; uApSlotType=0xff; }
     portEXIT_CRITICAL(&uApMux);
     return;
   }
@@ -343,12 +354,13 @@ static void ultraAwayParkObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     memcpy(c.data, data, 8u);
     if (uApEnabled && uApRequest != UAP_REQ_NONE &&
         (uApPhase == UAP_BEGIN || uApPhase == UAP_PARKING || uApPhase == UAP_ABORTING)) {
+      session=uApSession;
       echoNow = true;
       req = uApRequest;
       dir = uApActiveDir;
     }
     portEXIT_CRITICAL(&uApMux);
-    if (echoNow) uApSend293Now(bus, data, req, dir, stamp);
+    if (echoNow) uApSend293Now(bus, data, req, dir, stamp,session);
     return;
   }
 
@@ -360,13 +372,14 @@ static void ultraAwayParkObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     portENTER_CRITICAL(&uApMux);
     uApStock30a.valid = true; uApStock30a.bus = bus; uApStock30a.dlc = dlc; uApStock30a.ms = stamp;
     memcpy(uApStock30a.data, data, dlc);
+    session=uApSession;
     simOn = uApSimActiveLocked();
     portEXIT_CRITICAL(&uApMux);
     if (simOn) {
       uint8_t patched[8] = {};
       memcpy(patched, data, dlc);
       if (uApPatch30a(patched, dlc, true)) {
-        const esp_err_t e = uApSendFrameSafe(bus, 0x30Au, dlc, patched, 0);
+        const esp_err_t e = uApSendFrameSafe(bus, 0x30Au, dlc, patched, session);
         if (e == ESP_OK) uApSimTxOk++; else uApSimTxFail++;
       }
     }
@@ -380,13 +393,14 @@ static void ultraAwayParkObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     UapFrameCache &c = uApStock3a1[bus];
     c.valid = true; c.bus = bus; c.dlc = 8u; c.ms = stamp;
     memcpy(c.data, data, 8u);
+    session=uApSession;
     simOn = uApSimActiveLocked();
     portEXIT_CRITICAL(&uApMux);
     if (simOn) {
       uint8_t patched[8] = {};
       memcpy(patched, data, 8u);
       if (uApPatch3a1(patched, 8u, true)) {
-        const esp_err_t e = uApSendFrameSafe(bus, 0x3A1u, 8u, patched, 0);
+        const esp_err_t e = uApSendFrameSafe(bus, 0x3A1u, 8u, patched, session);
         if (e == ESP_OK) uApSimTxOk++; else uApSimTxFail++;
       }
     }
@@ -398,13 +412,14 @@ static void ultraAwayParkObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     portENTER_CRITICAL(&uApMux);
     uApStock3c2.valid = true; uApStock3c2.bus = bus; uApStock3c2.dlc = 8u; uApStock3c2.ms = stamp;
     memcpy(uApStock3c2.data, data, 8u);
+    session=uApSession;
     simOn = uApSimActiveLocked();
     portEXIT_CRITICAL(&uApMux);
     if (simOn) {
       uint8_t patched[8] = {};
       memcpy(patched, data, 8u);
       if (uApPatch3c2(patched, 8u)) {
-        const esp_err_t e = uApSendFrameSafe(bus, 0x3C2u, 8u, patched, 0);
+        const esp_err_t e = uApSendFrameSafe(bus, 0x3C2u, 8u, patched, session);
         if (e == ESP_OK) uApSimTxOk++; else uApSimTxFail++;
       }
     }
@@ -416,13 +431,14 @@ static void ultraAwayParkObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     portENTER_CRITICAL(&uApMux);
     uApStock102.valid = true; uApStock102.bus = bus; uApStock102.dlc = 8u; uApStock102.ms = stamp;
     memcpy(uApStock102.data, data, 8u);
+    session=uApSession;
     simOn = uApSimActiveLocked();
     portEXIT_CRITICAL(&uApMux);
     if (simOn) {
       uint8_t patched[8] = {};
       memcpy(patched, data, 8u);
       if (uApPatch102(patched, 8u)) {
-        const esp_err_t e = uApSendFrameSafe(bus, 0x102u, 8u, patched, 0);
+        const esp_err_t e = uApSendFrameSafe(bus, 0x102u, 8u, patched, session);
         if (e == ESP_OK) uApSimTxOk++; else uApSimTxFail++;
       }
     }
@@ -434,13 +450,14 @@ static void ultraAwayParkObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     portENTER_CRITICAL(&uApMux);
     uApStock2e1.valid = true; uApStock2e1.bus = bus; uApStock2e1.dlc = 8u; uApStock2e1.ms = stamp;
     memcpy(uApStock2e1.data, data, 8u);
+    session=uApSession;
     simOn = uApSimActiveLocked();
     portEXIT_CRITICAL(&uApMux);
     if (simOn) {
       uint8_t patched[8] = {};
       memcpy(patched, data, 8u);
       if (uApPatch2e1(patched, 8u)) {
-        const esp_err_t e = uApSendFrameSafe(bus, 0x2E1u, 8u, patched, 0);
+        const esp_err_t e = uApSendFrameSafe(bus, 0x2E1u, 8u, patched, session);
         if (e == ESP_OK) uApSimTxOk++; else uApSimTxFail++;
       }
     }
@@ -448,72 +465,19 @@ static void ultraAwayParkObserve(uint8_t bus, uint32_t id, uint8_t dlc,
   }
 }
 
-// ─── Non-Blocking Stock Frame Restoration Pass ───────────────
-
-static void uApRunRestorePass(uint32_t now, uint8_t passStep) {
-  UapFrameCache c30a = {}, c3c2 = {}, c102 = {}, c2e1 = {};
-  UapFrameCache c3a1[P4_CAN_COUNT] = {};
-  portENTER_CRITICAL(&uApMux);
-  c30a = uApStock30a;
-  c3c2 = uApStock3c2;
-  c102 = uApStock102;
-  c2e1 = uApStock2e1;
-  for (uint8_t b = 0; b < P4_CAN_COUNT; ++b) c3a1[b] = uApStock3a1[b];
-  portEXIT_CRITICAL(&uApMux);
-
-  const uint8_t step = (passStep >= 1u && passStep <= 3u) ? passStep : 1u;
-  if (c30a.valid && (c30a.dlc == 4u || c30a.dlc == 8u) &&
-      (uint32_t)(now - c30a.ms) <= 10000u) {
-    const uint8_t ctrIdx = (c30a.dlc == 4u) ? 2u : 6u;
-    const uint8_t ckIdx  = (c30a.dlc == 4u) ? 3u : 7u;
-    const uint8_t ctr = (uint8_t)(((c30a.data[ctrIdx] >> 4) + step) & 0x0Fu);
-    c30a.data[ctrIdx] = (uint8_t)((c30a.data[ctrIdx] & 0x0Fu) | (ctr << 4));
-    c30a.data[ckIdx]  = uApChecksum30a(c30a.data, c30a.dlc);
-    (void)uApSendFrameSafe(c30a.bus, 0x30Au, c30a.dlc, c30a.data, 0);
-  }
-  for (uint8_t b = 0; b < P4_CAN_COUNT; ++b) {
-    if (c3a1[b].valid && c3a1[b].dlc == 8u && (uint32_t)(now - c3a1[b].ms) <= 10000u) {
-      const uint8_t ctr = (uint8_t)(((c3a1[b].data[6] >> 4) + step) & 0x0Fu);
-      c3a1[b].data[6] = (uint8_t)((c3a1[b].data[6] & 0x0Fu) | (ctr << 4));
-      c3a1[b].data[7] = uApChecksum3a1(c3a1[b].data);
-      (void)uApSendFrameSafe(b, 0x3A1u, 8u, c3a1[b].data, 0);
-    }
-  }
-  if (c3c2.valid && c3c2.dlc == 8u && (uint32_t)(now - c3c2.ms) <= 10000u) {
-    (void)uApSendFrameSafe(c3c2.bus, 0x3C2u, 8u, c3c2.data, 0);
-  }
-  if (c102.valid && c102.dlc == 8u && (uint32_t)(now - c102.ms) <= 10000u) {
-    (void)uApSendFrameSafe(c102.bus, 0x102u, 8u, c102.data, 0);
-  }
-  if (c2e1.valid && c2e1.dlc == 8u && (uint32_t)(now - c2e1.ms) <= 10000u) {
-    (void)uApSendFrameSafe(c2e1.bus, 0x2E1u, 8u, c2e1.data, 0);
-  }
-  uApRestoreCount++;
-}
-
 // ─── Periodic State Machine Tick (called from canTaskTwai) ───
 
 static void ultraAwayParkTick() {
   const uint32_t now = (uint32_t)millis();
-  const bool carParkedNow = gateParked;
 
-  bool runRestore = false;
-  uint8_t restoreStep = 1u;
-  bool sendAbortOnce = false;
+
   bool sendResend = false;
   uint8_t txBus = 0u, txReq = UAP_REQ_NONE, txDir = 0u;
   uint8_t txStock[8] = {};
 
   portENTER_CRITICAL(&uApMux);
 
-  // 1. Non-blocking stock restoration passes (always serviced even after disarm!)
-  if (uApRestoreRemain > 0u && (int32_t)(now - uApRestoreNextMs) >= 0) {
-    restoreStep = (uint8_t)(UAP_RESTORE_PASSES - uApRestoreRemain + 1u);
-    uApRestoreRemain--;
-    uApRestoreNextMs = now + UAP_RESTORE_INTERVAL_MS;
-    runRestore = true;
-  }
-
+  const uint32_t session=uApSession;
   // 2. Idle 120 s master auto-disarm
   if (uApEnabled && uApEnabledAtMs != 0u &&
       (uint32_t)(now - uApEnabledAtMs) >= UAP_ENABLE_TIMEOUT_MS &&
@@ -522,7 +486,7 @@ static void ultraAwayParkTick() {
     uApEnabledAtMs = 0u;
     uApPhase = UAP_IDLE;
     uApRequest = UAP_REQ_NONE;
-    uApScheduleRestoreLocked(now);
+
   }
 
   // 3. DONE -> auto-disarm after 1.5 s so Walk-Away Lock engages cleanly
@@ -541,72 +505,65 @@ static void ultraAwayParkTick() {
     uApPhaseMs = now ? now : 1u;
   }
 
-  const bool dasFresh = (uApDasMs != 0u) && ((uint32_t)(now - uApDasMs) <= UAP_DAS_FRESH_MS);
   const bool stockFresh = uApAny293FreshLocked(now, UAP_STOCK_FRESH_MS);
-
   if (uApPhase == UAP_ARMED) {
-    if ((uint32_t)(now - uApArmMs) > UAP_ARM_WINDOW_MS) {
-      uApPhase = UAP_FAULT;
-      uApRequest = UAP_REQ_NONE;
-      uApLastReason = UAP_REASON_TIMEOUT;
-      uApPhaseMs = now ? now : 1u;
-      uApScheduleRestoreLocked(now);
-    } else if (dasFresh && uApDasReady && stockFresh) {
-      uApPhase = UAP_BEGIN;
-      uApRequest = UAP_REQ_BEGIN;
-      uApLastReason = UAP_REASON_RUNNING;
-      uApPhaseMs = now ? now : 1u;
-      uApSessionTxOk = 0u;
-      uApLastTxMs = 0u;
+    if ((uint32_t)(now-uApArmMs)>UAP_ARM_WINDOW_MS || uApModeConflictLocked()) {
+      uApPhase=UAP_FAULT;
+      uApPhaseMs=now;
+      uApLastReason=uApModeConflictLocked()?UAP_REASON_DRIVE_MODE:UAP_REASON_TIMEOUT;
+    } else if (stockFresh && uApReadyLocked(now)) {
+      uApPhase=UAP_BEGIN;
+      uApRequest=UAP_REQ_BEGIN;
+      uApLastReason=UAP_REASON_PENDING;
+      uApPhaseMs=uApStartedMs=now;
+      uApSessionTxOk=uApLastAcceptedMs=uApLastTxMs=0;
+      if (!uApActiveDir) uApActiveDir=uApSlotType+1;
     }
   } else if (uApPhase == UAP_BEGIN || uApPhase == UAP_PARKING) {
-    if (!carParkedNow) {
-      uApSawNonPark = true;
-      uApParkConfirmMs = 0u;
-    } else if (uApPhase == UAP_PARKING && uApSawNonPark) {
-      if (uApParkConfirmMs == 0u) uApParkConfirmMs = now ? now : 1u;
+    const uint32_t sinceOk=now-(uApSessionTxOk?uApLastAcceptedMs:uApStartedMs);
+    uint8_t fault=UAP_REASON_NONE;
+    if (!uApFeedbackLocked(now)) fault=UAP_REASON_FEEDBACK;
+    else if (!stockFresh) fault=UAP_REASON_STOCK_LOST;
+    else if ((int32_t)(now-uApDeadlineMs)>=0) fault=UAP_REASON_TIMEOUT;
+    else if (sinceOk>=UAP_TX_STALL_MS) fault=UAP_REASON_TX_STALL;
+    // Do not infer an accepted maneuver from a timer, a stale P latch or a queued frame.
+    const bool feedbackAfterStart=uApDasReady && !uApDasWaitBrake && (int32_t)(uApDasMs-uApStartedMs)>0 &&
+        (int32_t)(uKdGearMs-uApStartedMs)>0 && (int32_t)(uKdSpeedMs-uApStartedMs)>0;
+    if (!fault && uApPhase==UAP_BEGIN && !uApSessionTxOk && !uApReadyLocked(now))
+      fault=UAP_REASON_FEEDBACK;
+    if (!fault && uApPhase==UAP_BEGIN && uApSessionTxOk && feedbackAfterStart &&
+        (uKdGear==2 || uKdGear==4) && !uKdStopped && !uApDasParked) {
+      uApMotionSeen=true;
+      uApPhase=UAP_PARKING;
+      uApPhaseMs=now;
+      uApLastReason=UAP_REASON_RUNNING;
     }
-    const bool parkedByGear = (uApPhase == UAP_PARKING && uApSawNonPark &&
-                               uApParkConfirmMs != 0u &&
-                               (uint32_t)(now - uApParkConfirmMs) >= 600u);
-    if ((dasFresh && uApDasParked) || parkedByGear) {
-      uApPhase = UAP_DONE;
-      uApRequest = UAP_REQ_NONE;
-      uApLastReason = UAP_REASON_DONE;
-      uApPhaseMs = now ? now : 1u;
-      uApScheduleRestoreLocked(now);
-    } else if ((int32_t)(now - uApDeadlineMs) >= 0) {
-      uApPhase = UAP_FAULT;
-      uApRequest = UAP_REQ_NONE;
-      uApLastReason = UAP_REASON_TIMEOUT;
-      uApPhaseMs = now ? now : 1u;
-      sendAbortOnce = uApFresh293Locked(now, txStock, txBus);
-      uApScheduleRestoreLocked(now);
-    } else if (!uApAny293FreshLocked(now, UAP_STOCK_LOST_FAULT_MS)) {
-      uApPhase = UAP_FAULT;
-      uApRequest = UAP_REQ_NONE;
-      uApLastReason = UAP_REASON_STOCK_LOST;
-      uApPhaseMs = now ? now : 1u;
-      uApScheduleRestoreLocked(now);
-    } else if (uApSessionTxOk > 0u && stockFresh && uApLastTxMs != 0u &&
-               (uint32_t)(now - uApPhaseMs) > UAP_TX_STALL_MS &&
-               (uint32_t)(now - uApLastTxMs) > UAP_TX_STALL_MS) {
-      uApPhase = UAP_FAULT;
-      uApRequest = UAP_REQ_NONE;
-      uApLastReason = UAP_REASON_TX_STALL;
-      uApPhaseMs = now ? now : 1u;
-      sendAbortOnce = uApFresh293Locked(now, txStock, txBus);
-      uApScheduleRestoreLocked(now);
-    } else {
-      if (uApPhase == UAP_BEGIN && stockFresh && (uint32_t)(now - uApPhaseMs) >= 1500u) {
-        uApPhase = UAP_PARKING;
-        uApPhaseMs = now ? now : 1u;
+    if (uApPhase==UAP_BEGIN && !fault &&
+        ((uint32_t)(now-uApStartedMs)>UAP_ARM_WINDOW_MS || (!uApReadyLocked(now) && uKdStopped)))
+      fault=UAP_REASON_FEEDBACK;
+    if (fault) {
+      uApPhase=UAP_FAULT;
+      uApRequest=UAP_REQ_NONE;
+      uApLastReason=fault;
+      uApPhaseMs=now;
+
+    } else if (uApMotionSeen && uKdStopped && uKdGear==1 && uApDasParked) {
+      if (!uApParkConfirmMs) uApParkConfirmMs=now;
+      if ((uint32_t)(now-uApParkConfirmMs)>=600u &&
+          (int32_t)(uApDasMs-uApParkConfirmMs)>0) {
+        uApPhase=UAP_DONE;
+        uApRequest=UAP_REQ_NONE;
+        uApLastReason=UAP_REASON_DONE;
+        uApPhaseMs=now;
+
       }
-      if ((uApLastTxMs == 0u || (uint32_t)(now - uApLastTxMs) >= UAP_RESEND_293_MS) &&
+    } else {
+      uApParkConfirmMs=0;
+      if (!uApDasParked && (!uApLastTxMs || (uint32_t)(now-uApLastTxMs)>=UAP_RESEND_293_MS) &&
           uApFresh293Locked(now, txStock, txBus)) {
-        sendResend = true;
-        txReq = uApRequest;
-        txDir = uApActiveDir;
+        sendResend=true;
+        txReq=uApRequest;
+        txDir=uApActiveDir;
       }
     }
   } else if (uApPhase == UAP_ABORTING) {
@@ -615,7 +572,7 @@ static void ultraAwayParkTick() {
       uApRequest = UAP_REQ_NONE;
       uApLastReason = UAP_REASON_ABORTED;
       uApPhaseMs = now ? now : 1u;
-      uApScheduleRestoreLocked(now);
+
     } else if ((uApLastTxMs == 0u || (uint32_t)(now - uApLastTxMs) >= UAP_RESEND_293_MS) &&
                uApFresh293Locked(now, txStock, txBus)) {
       sendResend = true;
@@ -626,9 +583,7 @@ static void ultraAwayParkTick() {
 
   portEXIT_CRITICAL(&uApMux);
 
-  if (sendAbortOnce) uApSend293Now(txBus, txStock, UAP_REQ_ABORT, 0u, now);
-  else if (sendResend) uApSend293Now(txBus, txStock, txReq, txDir, now);
-  if (runRestore) uApRunRestorePass(now, restoreStep);
+  if (sendResend) uApSend293Now(txBus, txStock, txReq, txDir, now,session);
 }
 
 // ─── Web Control Actions ─────────────────────────────────────
@@ -640,6 +595,8 @@ static bool ultraAwayParkSetEnabled(bool on) {
   portENTER_CRITICAL(&uApMux);
   const bool wasActive = uApEnabled &&
       (uApPhase == UAP_BEGIN || uApPhase == UAP_PARKING || uApPhase == UAP_ABORTING);
+  if (uApEnabled==on) {portEXIT_CRITICAL(&uApMux);return true;}
+  const uint32_t session=++uApSession;
   uApEnabled = on;
   uApEnabledAtMs = on ? (now ? now : 1u) : 0u;
   if (!on) {
@@ -651,24 +608,19 @@ static bool ultraAwayParkSetEnabled(bool on) {
     uApAbortUntilMs = 0u;
     uApLastTxMs = 0u;
     uApSessionTxOk = 0u;
+    uApMotionSeen=false;
     uApLastReason = wasActive ? UAP_REASON_ABORTED : UAP_REASON_NONE;
-    uApScheduleRestoreLocked(now);
+
   }
   portEXIT_CRITICAL(&uApMux);
-  if (sendAbort) uApSend293Now(txBus, txStock, UAP_REQ_ABORT, 0u, now);
+  if (sendAbort) uApSend293Now(txBus, txStock, UAP_REQ_ABORT, 0u, now,session);
   return true;
 }
 
 static bool ultraAwayParkBegin(String &errOut) {
-  // Safety interlock: refuse AwayPark if SlipStart / Off-Road / Dyno is active!
-  if (uSlipStartOn || uOffroadOn || uEspOffOn) {
-    portENTER_CRITICAL(&uApMux);
-    uApLastReason = UAP_REASON_DRIVE_MODE;
-    portEXIT_CRITICAL(&uApMux);
-    errOut = "请先关闭脱困/越野/漂移模式再使用离车泊入";
-    return false;
-  }
   const uint32_t now = (uint32_t)millis();
+  const uint32_t epoch=canTxEpochSnapshot();
+  if (!epoch) {errOut="CAN 忙，请重试";return false;}
   bool ok = false;
   const char *errMsg = nullptr;
   portENTER_CRITICAL(&uApMux);
@@ -676,13 +628,18 @@ static bool ultraAwayParkBegin(String &errOut) {
   const bool slotFresh  = (uApSlotMs != 0u) && ((uint32_t)(now - uApSlotMs) <= UAP_SLOT_FRESH_MS);
   uint8_t stockData[8]  = {}, stockBus = 0u;
   const bool stockFresh = uApFresh293Locked(now, stockData, stockBus);
-  if (!uApEnabled) {
+  if (uApModeConflictLocked()) {
+    uApLastReason=UAP_REASON_DRIVE_MODE;
+    errMsg="请先关闭冲突的动力模式";
+  } else if (canUsbPassive() || canTxAdministrativeHold || !p4CanAllRunning()) {
+    errMsg="CAN 暂不可用";
+  } else if (!uApEnabled) {
     errMsg = "请先打开离车泊入总开关";
   } else if (dasFresh && uApDasParked) {
     errMsg = "车辆已处于泊车完成状态";
   } else if (!stockFresh) {
     errMsg = "未检测到新鲜的原厂 0x293 报文（请确认车辆已唤醒）";
-  } else if (uApPhase == UAP_BEGIN || uApPhase == UAP_PARKING || uApPhase == UAP_ABORTING) {
+  } else if (ultraAwayParkBusyLocked()) {
     errMsg = "当前已在泊车或中止流程中";
   } else {
     // Determine target direction: stock 0x293 high nibble > 0x24E slot type > 0 (sends 12)
@@ -690,7 +647,7 @@ static bool ultraAwayParkBegin(String &errOut) {
     if (dir < 1u || dir > 4u) {
       dir = (slotFresh && uApSlotType <= 3u) ? (uint8_t)(uApSlotType + 1u) : 0u;
     }
-    uApSession++;
+    uApSession++; uApEpoch=epoch;
     uApEnabledAtMs = now ? now : 1u;
     uApArmMs = now ? now : 1u;
     uApPhaseMs = now ? now : 1u;
@@ -699,13 +656,13 @@ static bool ultraAwayParkBegin(String &errOut) {
     uApLastTxMs = 0u;
     uApSessionTxOk = 0u;
     uApLastErr = 0;
-    uApSawNonPark = false;
+    uApMotionSeen=false; uApStartedMs=now; uApLastAcceptedMs=0;
     uApParkConfirmMs = 0u;
     uApActiveDir = dir;
-    if (dasFresh && uApDasReady) {
+    if (uApReadyLocked(now)) {
       uApPhase = UAP_BEGIN;
       uApRequest = UAP_REQ_BEGIN;
-      uApLastReason = UAP_REASON_RUNNING;
+      uApLastReason = UAP_REASON_PENDING;
     } else {
       uApPhase = UAP_ARMED;
       uApRequest = UAP_REQ_NONE;
@@ -724,12 +681,13 @@ static bool ultraAwayParkAbort() {
   uint8_t txBus = 0u, txStock[8] = {};
   portENTER_CRITICAL(&uApMux);
   const uint8_t ph = uApPhase;
+  const uint32_t session=++uApSession;
   if (ph == UAP_ARMED) {
     uApPhase = UAP_IDLE;
     uApRequest = UAP_REQ_NONE;
     uApLastReason = UAP_REASON_ABORTED;
     uApPhaseMs = now ? now : 1u;
-    uApScheduleRestoreLocked(now);
+
   } else if (ph == UAP_BEGIN || ph == UAP_PARKING || ph == UAP_FAULT) {
     uApPhase = UAP_ABORTING;
     uApRequest = UAP_REQ_ABORT;
@@ -739,7 +697,7 @@ static bool ultraAwayParkAbort() {
     sendAbort = uApFresh293Locked(now, txStock, txBus);
   }
   portEXIT_CRITICAL(&uApMux);
-  if (sendAbort) uApSend293Now(txBus, txStock, UAP_REQ_ABORT, 0u, now);
+  if (sendAbort) uApSend293Now(txBus, txStock, UAP_REQ_ABORT, 0u, now,session);
   return true;
 }
 
@@ -758,13 +716,15 @@ static const char *uApPhaseName(uint8_t ph) {
 
 static const char *uApReasonText(uint8_t r) {
   switch (r) {
-    case UAP_REASON_ARMED:      return "已待命 · 等待车机泊车就绪 (0x399)";
-    case UAP_REASON_RUNNING:    return "离车泊入执行中";
-    case UAP_REASON_DONE:       return "泊入完成 · 已还原原厂座椅/门状态以便自动落锁";
-    case UAP_REASON_ABORTED:    return "已中止 · 已还原原厂状态";
-    case UAP_REASON_TIMEOUT:    return "超时自动退出并还原状态";
+    case UAP_REASON_ARMED:      return "已待命 · 等待停稳、选择车位及车机就绪";
+    case UAP_REASON_PENDING: return "已就绪 · 等待车辆运动反馈";
+    case UAP_REASON_FEEDBACK: return "车辆反馈不足 · 已停止输出";
+    case UAP_REASON_RUNNING: return "检测到车辆运动 · 请持续监护";
+    case UAP_REASON_DONE:       return "车辆反馈泊入完成 · 请确认锁车";
+    case UAP_REASON_ABORTED:    return "已停止本次请求，请确认车辆状态";
+    case UAP_REASON_TIMEOUT:    return "超时自动退出";
     case UAP_REASON_STOCK_LOST: return "原厂 0x293 报文中断，已安全退出";
-    case UAP_REASON_TX_STALL:   return "指令发送停滞，已中止并还原";
+    case UAP_REASON_TX_STALL:   return "发送停滞 · 已停止输出";
     case UAP_REASON_DRIVE_MODE: return "越野/漂移模式开启时禁止离车泊入";
     default:                    return "空闲待机";
   }
@@ -842,7 +802,7 @@ static String ultraAwayParkStatsJson() {
   jw.boolean("sim2e1", v2e1);
   jw.u32("remainRunSec", remainRunMs / 1000u);
   jw.u32("remainEnSec", remainEnMs / 1000u);
-  jw.u32("txOk", txOk);
+  jw.u32("txOk", txOk);  // transport admissions only
   jw.u32("txFail", txFail);
   jw.u32("simTxOk", simTxOk);
   jw.u32("simTxFail", simTxFail);

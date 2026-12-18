@@ -76,15 +76,15 @@ static inline uint8_t ultraStrobeCalcChecksum(const uint8_t frame[4], uint8_t dl
     return (uint8_t)((0x49u + 0x02u + frame[1] + frame[2]) & 0xFFu);
   }
   if (mode == 3u) {
-    return (uint8_t)((0x49u + 0x02u + frame[1] + frame[2] + (dlc >= 4u ? frame[3] : 0u)) & 0xFFu);
+    return (uint8_t)((0x49u + 0x02u + frame[1] + frame[2] + (uint8_t(dlc >= 4u ? frame[3] : 0u))) & 0xFFu);
   }
-  uint8_t tmp[4] = {frame[0], frame[1], frame[2], dlc >= 4u ? frame[3] : 0u};
+  uint8_t tmp[4] = {frame[0], frame[1], frame[2], uint8_t(dlc >= 4u ? frame[3] : 0u)};
   return leftStalkChecksumPure(tmp, ctr);
 }
 
 static inline uint8_t ultraStrobeDetectCkMode(const uint8_t *data, uint8_t dlc) {
   const uint8_t ctr = data[1] & 0x0Fu;
-  uint8_t tmp[4] = {data[0], data[1], data[2], dlc >= 4u ? data[3] : 0u};
+  uint8_t tmp[4] = {data[0], data[1], data[2], uint8_t(dlc >= 4u ? data[3] : 0u)};
   if (data[0] == leftStalkChecksumPure(tmp, ctr)) return 1u;
   if (data[0] == (uint8_t)((0x49u + 0x02u + data[1] + data[2]) & 0xFFu)) return 2u;
   if (dlc >= 4u && data[0] == (uint8_t)((0x49u + 0x02u + data[1] + data[2] + data[3]) & 0xFFu)) return 3u;
@@ -170,7 +170,12 @@ static void ultraStrobeObserve(uint8_t bus, uint32_t id, uint8_t dlc,
 
   portENTER_CRITICAL(&ultraStrobeMux);
   uStrobeRx++;
-  if (detCk == 0u) uStrobeCkBad++;
+  if (detCk == 0u) {
+    uStrobeCkBad++; uStrobeTplValid=false; uStrobeRunning=false;
+    uStrobeWaitLong=false;uStrobePulls=0;
+    portEXIT_CRITICAL(&ultraStrobeMux);
+    return;
+  }
 
   // Ignore loopback echo of our own TX if present
   const bool isOwnEcho = (uStrobeLastTxMs != 0 && (uint32_t)(ms - uStrobeLastTxMs) <= 30u &&
@@ -275,6 +280,8 @@ static void ultraStrobeObserve(uint8_t bus, uint32_t id, uint8_t dlc,
 // and immediately after disagreeing stock 0x249 frames — zero counter drift!
 static void ultraStrobeTick() {
   const uint32_t now = (uint32_t)millis();
+  const uint32_t epoch=canTxEpochSnapshot();
+  if (!epoch) return;
   bool sendNow = false;
   uint8_t frame[4] = {0, 0, 0, 0};
   uint8_t dlc = 4u;
@@ -283,8 +290,7 @@ static void ultraStrobeTick() {
   if (uStrobeWaitLong && !uStrobeHumanPull && (uint32_t)(now - uStrobeShortReleaseMs) > 1200u) {
     uStrobeWaitLong = false;
   }
-  if (uStrobeRunning && uStrobeHoldToRun && uStrobeTplValid &&
-      (uint32_t)(now - uStrobeTplMs) > 600u) {
+  if (uStrobeRunning && (!uStrobeTplValid || (uint32_t)(now-uStrobeTplMs)>300u)) {
     uStrobeRunning = false;
     uStrobeHoldToRun = false;
   }
@@ -320,9 +326,13 @@ static void ultraStrobeTick() {
   portEXIT_CRITICAL(&ultraStrobeMux);
 
   if (!sendNow) return;
+  portENTER_CRITICAL(&blinkAMux);
+  const bool busy=activeTurn!=STALK_IDLE || blinkerTxRequestState.pendingDir!=0u;
+  portEXIT_CRITICAL(&blinkAMux);
+  if (busy || (frame[2]&15u)!=0) return;
   if (!canTxBarrierMutex || xSemaphoreTake(canTxBarrierMutex, 0) != pdTRUE) return;
   if (!canTxAdministrativeHold && !canUsbPassive() && p4CanAllRunning() &&
-      canTxBarrierState.epoch != 0u &&
+      canTxBarrierState.epoch == epoch && uStrobeRunning && uStrobeTplValid &&
       (P4_BODY != p4CanBusB() || twaiNonSummonAdmissionOpen())) {
     CanFrame out = {};
     out.bus = P4_BODY;

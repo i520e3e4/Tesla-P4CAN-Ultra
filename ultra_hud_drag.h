@@ -83,19 +83,23 @@ static void ultraDragLoad() {
 }
 
 static void ultraDragSavePbIfDirty() {
-  if (!uPbDirty) return;
+  if (canMaintenanceActive()) return;
   portENTER_CRITICAL(&ultraDragMux);
+  if (!uPbDirty) {portEXIT_CRITICAL(&ultraDragMux);return;}
   const uint32_t p60 = uPb060Ms, p100 = uPb0100Ms, p60120 = uPb60120Ms;
   const uint16_t pkw = uPbPeakKwX10;
-  uPbDirty = false;
   portEXIT_CRITICAL(&ultraDragMux);
   Preferences p;
   if (!p.begin(ULTRA_DRAG_NS, false)) return;
-  p.putUInt(ULTRA_DRAG_PB060, p60);
-  p.putUInt(ULTRA_DRAG_PB0100, p100);
-  p.putUInt(ULTRA_DRAG_PB60120, p60120);
-  p.putUShort(ULTRA_DRAG_PBKW, pkw);
+  const bool ok=p.putUInt(ULTRA_DRAG_PB060,p60)==4 &&
+      p.putUInt(ULTRA_DRAG_PB0100,p100)==4 &&
+      p.putUInt(ULTRA_DRAG_PB60120,p60120)==4 &&
+      p.putUShort(ULTRA_DRAG_PBKW,pkw)==2;
   p.end();
+  portENTER_CRITICAL(&ultraDragMux);
+  if (ok && p60==uPb060Ms && p100==uPb0100Ms && p60120==uPb60120Ms && pkw==uPbPeakKwX10)
+    uPbDirty=false;
+  portEXIT_CRITICAL(&ultraDragMux);
 }
 
 static void ultraDragControl(const String &action) {
@@ -118,7 +122,7 @@ static void ultraDragControl(const String &action) {
     uPb060Ms = 0; uPb0100Ms = 0; uPb60120Ms = 0; uPbPeakKwX10 = 0;
     uPbDirty = true;
     portEXIT_CRITICAL(&ultraDragMux);
-    ultraDragSavePbIfDirty();
+    // The background writer owns all PB commits.
   }
 }
 
@@ -169,7 +173,8 @@ static void ultraHudDragObserve(uint8_t bus, uint32_t id, uint8_t dlc,
 
   // Read live battery discharge power (kW * 10) for peak tracking
   portENTER_CRITICAL(&ultraBattMux);
-  const double kw = (uBatt132Seen)
+  ultraBatteryExpireLocked(millis());
+  const double kw = (uBatt132Seen && uBattCurrMa<0)
       ? fabs(((double)uBattVoltMv / 1000.0) * ((double)uBattCurrMa / 1000.0) / 1000.0)
       : 0.0;
   portEXIT_CRITICAL(&ultraBattMux);
@@ -182,6 +187,9 @@ static void ultraHudDragObserve(uint8_t bus, uint32_t id, uint8_t dlc,
   } else if (uHudSpeedBodyMs != 0u && (uint32_t)(ms - uHudSpeedBodyMs) <= 500u) {
     portEXIT_CRITICAL(&ultraDragMux);
     return;
+  }
+  if (uHudSpeedMs && (uint32_t)(ms-uHudSpeedMs)>500u) {
+    uDragState=UDRAG_IDLE;uRollArmed=false;uRollStartUs=0;
   }
   uHudSpeedKphX10 = kphX10;
   uHudSpeedMs = ms;
@@ -208,6 +216,10 @@ static void ultraHudDragObserve(uint8_t bus, uint32_t id, uint8_t dlc,
       }
     } else if (uDragState == UDRAG_RUNNING) {
       const uint32_t elMs = (uint32_t)((nowUs - uDragStartUs) / 1000LL);
+      if (elMs>20000u || (uDragT0100Ms && elMs>uDragT0100Ms+4500u)) {
+        uDragState=UDRAG_DONE;uRollArmed=false;
+        portEXIT_CRITICAL(&ultraDragMux);return;
+      }
       if (kwX10 > uDragPeakKwX10) uDragPeakKwX10 = kwX10;
       if (kphX10 > uDragMaxKphX10) uDragMaxKphX10 = kphX10;
 
@@ -250,7 +262,7 @@ static void ultraHudDragObserve(uint8_t bus, uint32_t id, uint8_t dlc,
       uRollStartUs = nowUs;
     } else if (uRollArmed && uRollStartUs != 0) {
       const uint32_t rMs = (uint32_t)((nowUs - uRollStartUs) / 1000LL);
-      if (kphX10 >= 1200u) {
+      if (rMs<=15000u && kphX10 >= 1200u) {
         uDragT60120Ms = rMs;
         if (rMs > 1200u && (uPb60120Ms == 0 || rMs < uPb60120Ms)) { uPb60120Ms = rMs; uPbDirty = true; }
         uRollArmed = false; uRollStartUs = 0;
@@ -263,12 +275,12 @@ static void ultraHudDragObserve(uint8_t bus, uint32_t id, uint8_t dlc,
 }
 
 static String ultraDragStatsJson() {
-  ultraDragSavePbIfDirty();
   UltraDragPt pts[ULTRA_DRAG_PTS];
   uint8_t nPts = 0, st = 0;
   uint16_t kph10 = 0, peakKw10 = 0, maxKph10 = 0, pbKw10 = 0;
   uint32_t t60 = 0, t100 = 0, t60120 = 0, pb60 = 0, pb100 = 0, pb60120 = 0;
   portENTER_CRITICAL(&ultraDragMux);
+  const bool pbPending=uPbDirty;
   st = uDragState;
   kph10 = uHudSpeedKphX10;
   peakKw10 = uDragPeakKwX10;
@@ -283,7 +295,8 @@ static String ultraDragStatsJson() {
   const char *stName = st == UDRAG_READY ? "ready" : st == UDRAG_RUNNING ? "running" : st == UDRAG_DONE ? "done" : "idle";
   String out;
   out.reserve(320 + nPts * 14);
-  out += "{\"ok\":true,\"state\":\""; out += stName;
+  out += pbPending ? R"({"ok":true,"pbPending":true,)" : R"({"ok":true,"pbPending":false,)";
+  out += R"("state":")"; out += stName;
   out += "\",\"speedKphX10\":"; out += String(kph10);
   out += ",\"t060Ms\":"; out += String((unsigned long)t60);
   out += ",\"t0100Ms\":"; out += String((unsigned long)t100);
@@ -307,25 +320,29 @@ static String ultraDragStatsJson() {
 static String ultraHudStatsJson() {
   const uint32_t now = (uint32_t)millis();
   portENTER_CRITICAL(&ultraDragMux);
-  const uint16_t kph10 = uHudSpeedKphX10;
+  const uint32_t age=uHudSpeedMs?now-uHudSpeedMs:UINT32_MAX;
+  const uint16_t kph10 = age<=500u ? uHudSpeedKphX10:0;
   portEXIT_CRITICAL(&ultraDragMux);
 
   bool turnFresh = false;
   const uint8_t turnDir = ultraHudTurnDirLive(now, turnFresh);
 
   portENTER_CRITICAL(&ultraDrvMux);
-  const uint8_t gear = uKdGear;
-  const uint8_t pedal = uKdPedalPct;
+  const uint8_t gear = uKdGearMs && (uint32_t)(now-uKdGearMs)<=500u?uKdGear:0;
+  const bool pedalOk=uKdPedalMs && (uint32_t)(now-uKdPedalMs)<=500u;
+  const uint8_t pedal = pedalOk?uKdPedalPct:0;
   const bool kdAct = uKdActive;
   portEXIT_CRITICAL(&ultraDrvMux);
 
   portENTER_CRITICAL(&stateMux);
-  const bool apAct = gateAPActive;
+  const bool apAct = gateAPActive && r79ApDasFreshLocked(now);
   const uint8_t dasSt = dasAutopilotState4;
-  const bool dasValid = dasAutopilotStateValid;
+  const bool dasValid = dasAutopilotStateValid && r79ApDasFreshLocked(now);
   portEXIT_CRITICAL(&stateMux);
 
   portENTER_CRITICAL(&ultraBattMux);
+  ultraBatteryExpireLocked(millis());
+  const bool powerOk=uBatt132Seen;
   const double v = uBatt132Seen ? (uBattVoltMv / 1000.0) : 0.0;
   const double a = uBatt132Seen ? (uBattCurrMa / 1000.0) : 0.0;
   const double pwr = (v * a) / 1000.0;
@@ -343,6 +360,10 @@ static String ultraHudStatsJson() {
   JsonWriterArduino jw(json);
   jw.boolean("ok", true);
   jw.u32("speedKphX10", kph10);
+  jw.boolean("speedOk", age<=500u);
+  jw.u32("speedAgeMs",age);
+  jw.boolean("powerOk",powerOk);
+  jw.boolean("pedalOk",pedalOk);
   jw.u32("gear", gear);
   jw.u32("pedalPct", pedal);
   jw.boolean("kdActive", kdAct);

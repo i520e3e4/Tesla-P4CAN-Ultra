@@ -314,6 +314,22 @@ static BLEClient *s3xyProbeClient = nullptr;
 // same pointer so runtime shutdown can delete older clients first and let
 // BLEDevice::deinit(false) own the final client without a double free.
 static BLEClient *s3xyLastCreatedClient = nullptr;
+// BLEDevice owns one scanner and deletes its last client during deinit.
+// The two task loops take turns. No SDK call or wait occurs in a spinlock.
+static void ultraAmbBeforeHostStop();
+class P4BleLease {
+  SemaphoreHandle_t mutex;
+public:
+  P4BleLease() {
+    static SemaphoreHandle_t shared=xSemaphoreCreateMutex();
+    mutex=shared && xSemaphoreTake(shared,pdMS_TO_TICKS(100))==pdTRUE ? shared : nullptr;
+  }
+  explicit operator bool() const {return mutex!=nullptr;}
+  void release(){if(mutex){xSemaphoreGive(mutex);mutex=nullptr;}}
+  ~P4BleLease(){release();}
+  P4BleLease(const P4BleLease&)=delete;
+  P4BleLease& operator=(const P4BleLease&)=delete;
+};
 static volatile uint32_t s3xyIdentityProbeAttempts = 0;
 static volatile uint32_t s3xyIdentityProbeMatches = 0;
 static volatile uint32_t s3xyIdentityProbeMismatches = 0;
@@ -1148,10 +1164,8 @@ static void s3xyRuntimeRearmAutoReconnect() {
 }
 
 static void s3xyRequestRuntimeStop() {
-  bool initialized;
   portENTER_CRITICAL(&s3xyMux);
   s3xyRuntimeStopRequested = true;
-  initialized = s3xyBleInitialized;
   s3xyCommand.type = S3XY_CMD_NONE;
   s3xyCommand.slot = -1;
   s3xyCommand.address[0] = '\0';
@@ -1168,12 +1182,7 @@ static void s3xyRequestRuntimeStop() {
   }
   portEXIT_CRITICAL(&s3xyMux);
 
-  // Interrupt a blocking discovery/target scan so the mapper can enter its
-  // serialized shutdown path promptly. Deinit itself remains mapper-owned.
-  if (initialized) {
-    BLEScan *scan = BLEDevice::getScan();
-    if (scan) scan->stop();
-  }
+  // Only the owner can stop a scan. A pending shutdown outlives the HTTP wait.
 }
 
 static void s3xySetSlotError(uint8_t slot, const char *msg) {
@@ -1588,6 +1597,7 @@ static bool s3xyMapperInit() {
       s3xyLogPush(S3XY_LOG_ERROR, "P4 BLE DHKey self-test failed; pairing blocked");
       // No clients or scans exist yet. Unregister before stopping the host;
       // the caller keeps s3xyBleInitialized false on this failure path.
+      ultraAmbBeforeHostStop();
       p4BleSecurityShutdown();
       BLEDevice::deinit(false);
       return false;
@@ -1749,7 +1759,6 @@ static void s3xyRuntimeShutdown() {
 
   portENTER_CRITICAL(&s3xyMux);
   s3xyProbeClient = nullptr;
-  s3xyLastCreatedClient = nullptr;
   for (uint8_t i = 0; i < S3XY_MAX_DEVICES; i++) {
     s3xyDevices[i].client = nullptr;
     s3xyDevices[i].connected = false;
@@ -1767,8 +1776,10 @@ static void s3xyRuntimeShutdown() {
     // false is mandatory: releasing BT memory makes same-boot re-enable
     // impossible. Current Arduino-ESP32 deinit(false) tears down host/controller
     // and resets its initialized flag while preserving reinitialization support.
+    ultraAmbBeforeHostStop();
     p4BleSecurityShutdown();
     BLEDevice::deinit(false);
+    s3xyLastCreatedClient=nullptr;
   }
 
   portENTER_CRITICAL(&s3xyMux);
@@ -3140,8 +3151,11 @@ static void s3xyMapperTask(void *arg) {
       vTaskDelay(pdMS_TO_TICKS(10));
       continue;
     }
+    P4BleLease lease;
+    if (!lease) {vTaskDelay(pdMS_TO_TICKS(10));continue;}
     if (s3xyRuntimeStopIsPending()) {
       s3xyRuntimeShutdown();
+      lease.release();
       vTaskDelete(nullptr);
       return;
     }
@@ -3286,6 +3300,7 @@ static void s3xyMapperTask(void *arg) {
         }
       }
     }
+    lease.release();
     vTaskDelay(pdMS_TO_TICKS(20));
   }
 }

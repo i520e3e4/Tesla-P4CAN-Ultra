@@ -1,24 +1,6 @@
 #pragma once
-// ─────────────────────────────────────────────────────────────
-// EAP / TLSSC anti-restart — High-priority cached 0x331 replay
-//
-// Enhancements over upstream PR #15:
-//   1) Fixed 6-byte (12 hex char) 0x331 NVS load bug (Tesla Model 3/Y
-//      0x331 DLC is 6 bytes, not 8). Now supports DLC 1..8 cleanly.
-//   2) Independent NVS-persisted toggle ("0x331 补发", key features/eapNrOn,
-//      default ON) while still requiring "TLSSC Restore" as prerequisite.
-//   3) Higher boot-up priority:
-//        - eapNrBootPrime() fires immediately after CHASSIS CAN comes up
-//          in setup(), BEFORE Wi-Fi/BLE/Web/other tasks start.
-//        - eapNrTick() runs at the top of CAN-B service loop (right after
-//          R79 checkpoint, ahead of preheat/window/continuous-AP/TSL9).
-//        - Two-phase cadence: 20 Hz (50 ms) for first 5 s boot burst,
-//          then 10 Hz (100 ms) for the rest of the 60 s window.
-//        - Short 2 ms bounded barrier/TX wait so boot replay wins over
-//          lower-priority traffic; ESP_ERR_TIMEOUT is counted as "busy"
-//          (yield), not failure.
-//   4) Rich live state & diagnostics for Web UI status display.
-// ─────────────────────────────────────────────────────────────
+// A new controller session starts silent. Only a recent CHASSIS RX observation
+// permits cached transmission. Record the first accepted enqueue separately.
 
 #include <Arduino.h>
 
@@ -192,30 +174,9 @@ static esp_err_t eapNrTransmitChassisDirect(TickType_t txWait) {
   return err;
 }
 
-// Earliest boot-time prime: called right after p4CanInstall() in setup(),
-// before CAN tasks, Wi-Fi, BLE, or WebServer start, to beat MCU boot latch.
-static void eapNrBootPrime() {
-  portENTER_CRITICAL(&serviceSettingsMux);
-  const bool active = chinaRestoreEnabled && eapNrEnabled;
-  portEXIT_CRITICAL(&serviceSettingsMux);
-  if (!active || !eapNrFrameValid || canUsbPassive() || canTxAdministrativeHold) return;
-  if (!p4CanHandles[P4_CHASSIS] || !p4CanOnline[P4_CHASSIS]) return;
-
-  const uint32_t now = (uint32_t)millis();
-  if (eapNrArmedMs == 0) eapNrArmedMs = now ? now : 1u;
-  const esp_err_t err = eapNrTransmitChassisDirect(pdMS_TO_TICKS(5));
-  eapNrLastErr = (int16_t)err;
-  if (err == ESP_OK) {
-    eapNrBootPrimeOk = true;
-    eapNrReplayOk++;
-    eapNrBurst++;
-    eapNrLastReplayMs = now ? now : 1u;
-  } else if (err == ESP_ERR_TIMEOUT) {
-    eapNrReplayBusy++;
-  } else {
-    eapNrReplayFail++;
-  }
-}
+static int64_t eapNrStartUs=0;
+static volatile uint32_t uBootPrimeUs=0;
+static volatile bool uBootPrimeRecorded=false;
 
 // Called next to chinaRestoreEcho() for every stock 0x331, on both CAN paths.
 static void eapNrObserve331(uint8_t bus, uint32_t id, uint8_t dlc,
@@ -257,7 +218,7 @@ static void eapNrTick() {
   portENTER_CRITICAL(&serviceSettingsMux);
   const bool active = chinaRestoreEnabled && eapNrEnabled;
   portEXIT_CRITICAL(&serviceSettingsMux);
-  if (!active) return;
+  if (!active || activeProfileIsYl()) return;
 
   const uint32_t now = (uint32_t)millis();
   const uint32_t stockMs = eapNrStockMs;
@@ -277,7 +238,7 @@ static void eapNrTick() {
 
   const uint32_t elapsed = eapNrArmedMs ? (uint32_t)(now - eapNrArmedMs) : 0u;
   const bool bootWindow = (eapNrArmedMs == 0u) || (elapsed < EAP_NR_WINDOW_MS);
-  const bool shouldTransmit = stockActive || (bootWindow && (chassisAlive || !recoverySleeping));
+  const bool shouldTransmit = chassisAlive && (stockActive || bootWindow);
   if (!shouldTransmit) return;
 
   const bool parkedFast = gateParked;
@@ -290,7 +251,7 @@ static void eapNrTick() {
     return;
   }
   do {
-    if (canTxAdministrativeHold || canUsbPassive() ||
+    if (canTxAdministrativeHold || canUsbPassive() || !chinaRestoreEnabled || !eapNrEnabled ||
         !p4CanOnline[P4_CHASSIS] || !p4CanHandles[P4_CHASSIS] ||
         canTxBarrierState.epoch == 0u) break;
     if (p4CanBusB() == P4_CHASSIS && !twaiNonSummonAdmissionOpen()) break;
@@ -302,7 +263,17 @@ static void eapNrTick() {
     if (err == ESP_ERR_TIMEOUT) { eapNrReplayBusy++; break; }
     eapNrLastReplayMs = now ? now : 1u;
     if (eapNrBurst < 65535u) eapNrBurst++;
-    if (err == ESP_OK) eapNrReplayOk++; else eapNrReplayFail++;
+    if (err == ESP_OK) {
+      if (!eapNrBootPrimeOk) {
+        const int64_t duration=esp_timer_get_time()-eapNrStartUs;
+        if (duration>0 && duration<=UINT32_MAX) {
+          uBootPrimeUs=(uint32_t)duration;
+          uBootPrimeRecorded=true;
+        }
+        eapNrBootPrimeOk=true;
+      }
+      eapNrReplayOk++;
+    } else eapNrReplayFail++;
   } while (0);
   xSemaphoreGive(canTxBarrierMutex);
 }
@@ -325,7 +296,7 @@ static void eapNrStatsAppend(String &json) {
   const bool bootWindow = (eapNrArmedMs == 0u) || (elapsed < EAP_NR_WINDOW_MS);
   const uint32_t chLast = p4CanLastRxMs[P4_CHASSIS];
   const bool chassisAlive = (chLast != 0u) && ((uint32_t)(now - chLast) <= EAP_NR_STOCK_FRESH_MS);
-  const bool windowActive = stockFresh || (bootWindow && (chassisAlive || !recoverySleeping));
+  const bool windowActive = !activeProfileIsYl() && chassisAlive && (stockFresh || bootWindow);
 
   const char *state = "off";
   if (!on) state = "off";

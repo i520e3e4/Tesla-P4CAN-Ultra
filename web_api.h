@@ -49,7 +49,7 @@ static bool webServerWatchdogMiddleware(WebServer &srv, Middleware::Callback nex
     const int fd = srv.client().fd();
     if (fd >= 0 && xSemaphoreTake(mtx, pdMS_TO_TICKS(50)) == pdTRUE) {
       webWdgActiveFd = fd;
-      webWdgReqStartMs = millis() | 1u;
+      webWdgReqStartMs = millis(); // fd owns validity, including millis()==0
       webWdgReqIsLongExport = isLongExport;
       webWdgUnwritableTicks = 0u;
       armed = true;
@@ -69,7 +69,7 @@ static void webServerWatchdogTick() {
   const int fd = webWdgActiveFd;
   const uint32_t startMs = webWdgReqStartMs;
   const bool isLong = webWdgReqIsLongExport;
-  if (fd < 0 || startMs == 0u || otaInProgress) {
+  if (fd < 0 || otaInProgress) {
     webWdgUnwritableTicks = 0u;
     xSemaphoreGive(mtx);
     return;
@@ -4155,6 +4155,26 @@ static void httpCanGpioSet() {
 }
 // End CAN GPIO configuration.
 
+// Preserve BLE identity, personal records and the reboot log on a settings-only reset.
+static bool resetUltraFeatureKeys(){
+  static constexpr const char *keys[]={
+    "kdOn","kdPreset","kdBst","winkCyc","winkMs","apWiperOff","wiperAll",
+    "hbStrOn","hbStrMode","hbStrSec","hbStrHalf","packX10","wifiSlpOn","wifiSlpMin",
+    "ambEn","ambPwr","ambProto","ambMode","ambRgb","ambBri","ambEff","ambSpd",
+    "ambLkAp","ambLkKd","ambLkTrn","ambLkGr","ambLkSlp"
+  };
+  nvs_handle_t handle;
+  if (nvs_open("ultra",NVS_READWRITE,&handle)!=ESP_OK) return false;
+  bool ok=true;
+  for (const char *key:keys) {
+    const esp_err_t result=nvs_erase_key(handle,key);
+    if(result!=ESP_OK && result!=ESP_ERR_NVS_NOT_FOUND)ok=false;
+  }
+  if(nvs_commit(handle)!=ESP_OK)ok=false;
+  nvs_close(handle);
+  return ok;
+}
+
 static bool resetFirmwareSettingsPreserveProfileAndBle() {
   // Deliberately preserve v3profile, wifiap, s3xy and s3xyreg. p4meta is internal
   // schema metadata and is also preserved so a settings reset cannot replay
@@ -4171,7 +4191,7 @@ static bool resetFirmwareSettingsPreserveProfileAndBle() {
     p.end();
   }
   ultraFastBootInvalidate();
-  return ok;
+  return resetUltraFeatureKeys() && ok;
 }
 
 static bool factoryResetAllNvs() {
@@ -4214,7 +4234,7 @@ static bool resetNvsKeepBleClearApplicationNamespaces() {
   static const char *const clearNamespaces[] = {
     "v3profile", "wifiap", "nag", "summon", "lab3f8", "ulc",
     "alc293lab", "countrylab", "r79lab", "r79", "lanegraph", "researchcap", "features",
-    "p4CanDiag", "p4meta", "labv3fd", "preheat"
+    "p4CanDiag", "p4meta", "labv3fd", "preheat", "ultra"
   };
   static_assert(
       sizeof(clearNamespaces) / sizeof(clearNamespaces[0]) ==
@@ -4808,6 +4828,7 @@ static void httpServiceSettingsStats(){
   String json;json.reserve(640);
   JsonWriterArduino jw(json);
   jw.boolean("ok",true);
+  jw.boolean("restoreSupported",!activeProfileIsYl());
   jw.boolean("chinaRestore",enabled);
   jw.u32("restoreMode",(uint32_t)mode);
   jw.string("restoreModeName",chinaRestoreModeName(mode));
@@ -4826,8 +4847,9 @@ static void httpServiceSettingsStats(){
   jw.finish();server.send(200,"application/json",json);
 }
 static void httpServiceSettingsEnter(){if(serviceSettingsEnter()!=ESP_OK){server.send(409,"application/json","{\"error\":\"tx-unavailable\"}");return;}httpServiceSettingsStats();}
-static void httpServiceSettingsRestore(){bool enabled;if(!httpBoolArg("enabled",enabled)){server.send(400,"application/json","{\"error\":\"invalid-enabled\"}");return;}if(!serviceSettingsSetRestore(enabled)){server.send(503,"application/json","{\"error\":\"save-failed-or-busy\"}");return;}if(enabled&&eapNrEnabled){if(eapNrFrameValid&&!eapNrPersisted)eapNrPersistFrame();eapNrArmedMs=0;eapNrBurst=0;eapNrStockMs=0;eapNrLastReplayMs=0;}httpServiceSettingsStats();}
+static void httpServiceSettingsRestore(){if(activeProfileIsYl()){server.send(409,"application/json",R"({"error":"CAN 2 仅监听"})");return;}bool enabled;if(!httpBoolArg("enabled",enabled)){server.send(400,"application/json","{\"error\":\"invalid-enabled\"}");return;}if(!serviceSettingsSetRestore(enabled)){server.send(503,"application/json","{\"error\":\"save-failed-or-busy\"}");return;}if(enabled&&eapNrEnabled){if(eapNrFrameValid&&!eapNrPersisted)eapNrPersistFrame();eapNrArmedMs=0;eapNrBurst=0;eapNrStockMs=0;eapNrLastReplayMs=0;}httpServiceSettingsStats();}
 static void httpServiceSettingsMode(){
+  if(activeProfileIsYl()){server.send(409,"application/json",R"({"error":"CAN 2 仅监听"})");return;}
   if(!server.hasArg("mode")){server.send(400,"application/json","{\"error\":\"missing-mode\"}");return;}
   const String raw=server.arg("mode");
   if(raw!="0"&&raw!="1"&&raw!="2"&&raw!="3"){server.send(400,"application/json","{\"error\":\"invalid-mode\"}");return;}
@@ -4883,7 +4905,7 @@ static void httpServiceSettings0x331Csv(){
   server.setContentLength(csv.length());
   server.send(200,"text/csv",csv);
 }
-static void httpServiceSettingsEapNr(){bool enabled;if(!httpBoolArg("enabled",enabled)){server.send(400,"application/json","{\"error\":\"invalid-enabled\"}");return;}if(!eapNrSetEnabled(enabled)){server.send(503,"application/json","{\"error\":\"save-failed-or-busy\"}");return;}httpServiceSettingsStats();}
+static void httpServiceSettingsEapNr(){if(activeProfileIsYl()){server.send(409,"application/json",R"({"error":"CAN 2 仅监听"})");return;}bool enabled;if(!httpBoolArg("enabled",enabled)){server.send(400,"application/json","{\"error\":\"invalid-enabled\"}");return;}if(!eapNrSetEnabled(enabled)){server.send(503,"application/json","{\"error\":\"save-failed-or-busy\"}");return;}httpServiceSettingsStats();}
 static void httpSummonRangeStats(){server.send(200,"application/json",sruStatsJson());}
 static void httpSummonRangeUpdate(){bool enabled;if(!httpBoolArg("enabled",enabled)){server.send(400,"application/json","{\"error\":\"invalid-enabled\"}");return;}if(activeProfileIsYl()){server.send(409,"application/json","{\"error\":\"unsupported-profile\"}");return;}if(!sruSetEnabled(enabled)){server.send(503,"application/json","{\"error\":\"save-failed-or-busy\"}");return;}httpSummonRangeStats();}
 static void httpUltraDriveStats(){ultraWifiTouch();server.send(200,"application/json",ultraDriveStatsJson());}
@@ -4903,7 +4925,10 @@ static void httpUltraDriveUpdate(){
   if(server.hasArg("offroad")&&httpBoolArg("offroad",b)) off=b?1:0;
   if(server.hasArg("espOff")&&httpBoolArg("espOff",b)) esp=b?1:0;
   if(server.hasArg("boost")&&httpBoolArg("boost",b)) bst=b?1:0;
-  if(slip>=0||off>=0||esp>=0||bst>=0) ultraDriveSetModes(slip,off,esp,bst);
+  if((slip>=0||off>=0||esp>=0||bst>=0) && !ultraDriveSetModes(slip,off,esp,bst)){
+    server.send(409,"application/json",R"({"error":"请先结束泊入，关闭 ESP 还需确认停车且已挂 P 挡"})");
+    return;
+  }
   server.send(200,"application/json",ultraDriveStatsJson());
 }
 static void httpUltraBatteryStats(){ultraWifiTouch();server.send(200,"application/json",ultraBatteryStatsJson());}
@@ -4917,9 +4942,9 @@ static void httpUltraWifiSleepStats(){ultraWifiTouch();server.send(200,"applicat
 static void httpUltraWifiSleepUpdate(){
   ultraWifiTouch();
   if(server.arg("action")=="sleepNow"){
-    server.send(200,"application/json","{\"ok\":true,\"asleep\":true}");
+    server.send(202,"application/json",R"({"ok":true,"pending":true})");
     delay(80);
-    ultraWifiSleepNow();
+    if(!ultraWifiSleepNow())ultraWifiTouch();
     return;
   }
   bool on=uWifiSleepEnabled;
@@ -4986,7 +5011,7 @@ static void httpUltraAwayParkControl(){
   server.send(400,"application/json","{\"ok\":false,\"error\":\"invalid-action\"}");
 }
 static void httpUltraBoardStats(){ultraWifiTouch();server.send(200,"application/json",ultraBoardStatsJson());}
-static void httpUltraBoardClear(){ultraWifiTouch();(void)ultraBoardClearLog();server.send(200,"application/json",ultraBoardStatsJson());}
+static void httpUltraBoardClear(){ultraWifiTouch();if(!ultraBoardClearLog()){server.send(503,"application/json",R"({"error":"clear-failed"})");return;}server.send(200,"application/json",ultraBoardStatsJson());}
 static void httpUltraAmbientStats(){ultraWifiTouch();server.send(200,"application/json",ultraAmbientStatsJson());}
 static void httpUltraAmbientScan(){ultraWifiTouch();uAmbScanRequested=true;server.send(200,"application/json",ultraAmbientStatsJson());}
 static void httpUltraAmbientUpdate(){
@@ -5070,11 +5095,14 @@ static void httpUltraAmbientUpdate(){
     uAmbEnabled=true; uAmbReleased=false;
   }
   if(preview) uAmbManualPreviewEnd=previewUntil;
-  uAmbForceSync=true;
+  __atomic_store_n(&uAmbForceSync,true,__ATOMIC_RELEASE);
   if(needReconn) uAmbBleDropped=true;
   portEXIT_CRITICAL(&uAmbMux);
 
-  if(saveNeeded) (void)ultraAmbientSaveConfig();
+  if(saveNeeded && !ultraAmbientSaveConfig()){
+    server.send(503,"application/json",R"({"error":"配置已临时生效，持久化失败，请重试"})");
+    return;
+  }
   server.send(200,"application/json",ultraAmbientStatsJson());
 }
 static void httpUltraWinkWiperUpdate(){
@@ -5110,12 +5138,14 @@ static void httpFsdSettingsStats() {
   memcpy(stock,fsdSettingsStock,sizeof(stock));
   for(uint8_t i=0;i<2;i++) fresh[i]=fsdSettingsSeen[i] && epoch!=0u && fsdSettingsEpoch[i]==epoch && now-fsdSettingsMs[i]<=3000u;
   portEXIT_CRITICAL(&fsdSettingsMux);
+  jw.boolean("supported",!activeProfileIsYl());
   jw.boolean("ok",true);jw.boolean("suspendDuringAp",suspendAp);jw.boolean("apBlocked",fsdSettingsApBlocked());jw.boolean("enabled",enabled);jw.u32("values",values);
   for(uint8_t i=0;i<8;i++){String key="stock";key+=i;jw.u32(key.c_str(),stock[i]);}
   jw.boolean("mux0Fresh",fresh[0]);jw.boolean("mux2Fresh",fresh[1]);jw.u32("txOk",ok);jw.u32("txFail",fail);
   jw.finish();server.send(200,"application/json",json);
 }
 static void httpFsdSettingsUpdate() {
+  if(activeProfileIsYl()){server.send(409,"application/json",R"({"error":"CAN 2 仅监听"})");return;}
   bool enabled;
   portENTER_CRITICAL(&fsdSettingsMux);bool suspendAp=fsdSettingsSuspendAp;portEXIT_CRITICAL(&fsdSettingsMux);
   if(server.hasArg("suspendDuringAp") && !httpBoolArg("suspendDuringAp",suspendAp)){server.send(400,"application/json","{\"error\":\"invalid-suspendDuringAp\"}");return;}
