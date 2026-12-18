@@ -5,33 +5,14 @@
 
 ---
 
-## 未发布 / Unreleased
-
-### 中文
-
-本节记录已在中文页面实现的改动。顶部辅助驾驶栏只显示当前模式。将变道状态、自动转向灯和 AP 加速与回收合并到该区域的[设计提案](README.md#辅助驾驶设计预览)仍在预览阶段。
-
-- **中文首页**集中展示车速、挡位、驾驶模式、电量和辅助驾驶模式。电量下方只显示即时充放电功率，电池健康度和电芯压差移至电池详情。
-- **电池预热**支持在首页启停、查看均温和调整停止温度。首页与详情页共用设备反馈，区分等待信号、等待加热反馈和加热中，防止重复提交和旧回包覆盖新状态。
-- **四个常用入口**依次为氛围灯、加速计时、自动驾驶功能设置、进阶功能设置。后两项直达「功能 → 辅助」和「功能 → 实验」。入口可按车型自定义，原有 8 项配置保留在浏览器中。
-- **导航与搜索**采用首页、功能、车况、设置四栏。支持按旧名称和缩写查找功能。搜索重置项只定位到设置，保留原有确认步骤。
-- **预览与测试**更新了[中文离线演示](zh-CN/dashboard_demo.zh-CN.html)，新增[内嵌首页测试](tests/test_vehicle_overview.js)，覆盖入口跳转、预热写入失败、延迟回包、断连恢复和多尺寸明暗主题。
-
-### English
-
-The assistance bar shows the current driving assistance mode. The expanded view with lane-change status, automatic turn signals and the AP acceleration and regeneration profile remains a separate design preview.
-
-- **Chinese dashboard.** The home screen shows speed, gear, drive mode, battery level and the active assistance mode. Instantaneous battery power appears below the charge level. Battery health and cell voltage spread are available in battery details.
-- **Battery preheating.** Start or stop preheating, check the average pack temperature and set the cutoff temperature from Home. Both views share device feedback, distinguish pending requests from confirmed heating, and guard against duplicate submissions and late responses.
-- **Four shortcuts.** Ambient Lighting and Acceleration Timer open their panels. Driver Assistance Settings and Advanced Settings open the Assistance and Experimental categories under Features. The browser stores shortcuts per vehicle profile and retains the previous eight-slot preferences.
-- **Navigation and search.** The Chinese interface now has Home, Features, Vehicle Status and Settings tabs. Search accepts previous names and abbreviations. Selecting a reset result takes you to its settings and preserves the confirmation step.
-- **Preview and tests.** Updated the [offline Chinese demo](zh-CN/dashboard_demo.zh-CN.html) and added [embedded dashboard tests](tests/test_vehicle_overview.js) for navigation, failed preheat requests, delayed responses, reconnection, screen sizes and color themes.
-
----
-
 ## `v3.48.1-Ultra-rc2` — 2026-12-18
 
 ### 中文
+- **全新中文首页、预热控制与四栏导航重构**（`zh-CN/dashboard_source.zh-CN.html` / `zh-CN/dashboard_demo.zh-CN.html` / `index_html.h`）：
+  - 首页集中展示车速、挡位、驾驶模式、电量、即时充放电功率（蓝放绿充）与辅助驾驶模式，并支持一键进入全屏 HUD 与电池健康体检；
+  - 电池预热支持在首页直接启停、查看当前均温和调整停止温度；首页与详情页共用设备反馈，明确区分「等待车辆信号 / 等待加热反馈 / 加热中」，防止重复提交与迟到回包覆盖新状态；
+  - 新增「常用功能」4 个自定义快捷入口（默认：氛围灯、加速计时、自动驾驶功能设置、进阶功能设置），按车型保存在浏览器中并支持排序与编辑；
+  - 底部导航重构为 **首页 / 功能 / 车况 / 设置** 四栏，顶栏支持按名称、旧名称与缩写全局模糊搜索（搜索重置项仅定位到设置页，保留安全确认）；同步新增浏览器端 Playwright 回归测试 `tests/test_vehicle_overview.js`。
 - **离车自动泊入状态与中止反馈统一**（`ultra_away_park.h` / `web_api.h`）：统一泊入状态机、挡位来源和中止反馈；等待制动和等待车位期间不发起控制输出；中止请求遇总线忙时短时重试，并明确区分本地停止、待入队与失败状态。
 - **SmartShift 输入竞态与灯光合成修正**（`automatic_shift/` / `lighting/lighting_runtime.h`）：修正自动换挡重复模板与输入竞态问题，优化车灯状态合成路径。
 - **S3XY 蓝牙按键调度隔离**（`s3xy_ble.h`）：将 S3XY 按键动作执行与扫描流程解耦隔离；适配 ESP32-C5/C6 最多 3 路并发 BLE 连接上限，连接满时排队等待名额而不踢掉已连接设备，完整保留按键注册与氛围灯绑定。
@@ -40,6 +21,11 @@ The assistance bar shows the current driving assistance mode. The expanded view 
 - **回归测试与构建校验增强**（`tests/test_rc2_boundaries_host.py` / `tests/ultra/`）：新增 `rc2` 边界条件主机回归用例与 C5/C6 构建校验。
 
 ### English
+- **Redesigned Chinese Home Dashboard, Unified Preheat & 4-Tab Navigation** (`zh-CN/dashboard_source.zh-CN.html`, `zh-CN/dashboard_demo.zh-CN.html`, `index_html.h`):
+  - Unified Home view displaying live speed, gear, drive mode, SOC, instantaneous charge/discharge power (blue discharge / green regen), and active driving assistance mode, with one-tap access to Fullscreen HUD and Battery Health;
+  - Direct Home-screen battery preheating toggle, live pack average temperature, and cutoff temperature picker sharing unified device feedback (`Waiting for signal` / `Waiting for heating` / `Heating`) with duplicate-submit and stale-response guards;
+  - Customizable 4-slot **Quick Shortcuts** per vehicle profile (defaults: Ambient Lighting, Drag Timer, Driver Assistance Settings, Advanced Settings);
+  - Reorganized 4-tab navigation (**Home / Features / Vehicle Status / Settings**) with global fuzzy search across current/legacy names and abbreviations, plus comprehensive Playwright UI regression coverage (`tests/test_vehicle_overview.js`).
 - **Unified Walk-Away Autopark State & Abort Feedback** (`ultra_away_park.h`, `web_api.h`): Unified autopark state transitions, gear source attribution, and abort responses; suppresses control output while waiting for brake or parking slot; adds short busy-retry on abort requests with explicit differentiation between local stop, queued, and failed outcomes.
 - **SmartShift Race & Lighting Composition Fixes** (`automatic_shift/`, `lighting/lighting_runtime.h`): Fixed SmartShift duplicate-template/input race conditions and refined lighting state composition.
 - **Isolated S3XY BLE Button Scheduling** (`s3xy_ble.h`): Separated S3XY button action dispatch from BLE scanning; respects the 3-connection ESP32-C5/C6 BLE limit by waiting for a free slot instead of evicting connected peers while preserving all button mappings and ambient bindings.

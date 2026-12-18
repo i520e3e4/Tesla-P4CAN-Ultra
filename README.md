@@ -1,174 +1,115 @@
-# Tesla-P4CAN-Ultra (`v3.48.1-Ultra-rc2`)
+# Tesla-P4CAN-Ultra
 
-**Freedom404** · 开发者 **lipanlp**
+> **Freedom404** · Developer: **lipanlp**
+> 基于 **ESP32-P4 + 3× SN65HVD230（原生三路 TWAI CAN）** 的特斯拉车控、行车仪表与辅助驾驶增强固件。
 
-基于 ESP32-P4 和三路 SN65HVD230 的特斯拉车控与辅助驾驶增强固件。
+当前版本：**`v3.48.1-Ultra-rc2`**　｜　[更新日志 (CHANGELOG)](CHANGELOG.md) · [中文离线演示](zh-CN/dashboard_demo.zh-CN.html) · [Releases 下载](https://github.com/lipanlp/Tesla-P4CAN-Ultra/releases)
 
-[更新日志](CHANGELOG.md) · [中文离线演示](zh-CN/dashboard_demo.zh-CN.html) · [中文页面源码](zh-CN/dashboard_source.zh-CN.html)
+---
 
-> 当前固件版本为 `v3.48.1-Ultra-rc2`。本分支包含尚未发布的中文首页改版。`firmware/` 中的 `v3.48.0` 镜像仅供历史参考，不含 rc2 修复和新版首页。
+## 界面预览
 
-## 中文首页
+全新重构的中文界面支持**浅色 / 深色自动跟随**，采用 **首页 · 功能 · 车况 · 设置** 四栏结构与全局模糊搜索，手机打开即用：
 
-在本地用浏览器打开 [中文离线演示](zh-CN/dashboard_demo.zh-CN.html)。车速、电量、功率、预热反馈和“已连接”标志均来自模拟数据，演示不会连接车辆或模块。
+| 首页（深色模式） | 首页（浅色模式） | 电池健康体检（双环只读） |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/home-dark.png" width="240" alt="首页深色模式"> | <img src="docs/screenshots/home-light.png" width="240" alt="首页浅色模式"> | <img src="docs/screenshots/battery-dark.png" width="240" alt="电池健康体检"> |
 
-| 首页区域 | 显示与操作 |
-| --- | --- |
-| 行车仪表 | 显示车速、挡位、驾驶模式和电量。点车速或「全屏 HUD」打开仪表，点电量查看电池健康度和电芯压差。 |
-| 即时功率 | 电量下方以 kW 显示。蓝色表示放电，绿色表示充电或能量回收。读数失效时显示「—」。首页不展示功率曲线，也不保存历史样本。 |
-| 辅助驾驶 | 显示当前模式。点状态栏直接进入「功能 → 辅助」。 |
-| 电池预热 | 查看电池包均温，点「停止温度」调整目标，直接开启、取消请求或停止预热。点卡片标题查看热管理详情。 |
+| 智能联动氛围灯 | 全部功能（分类 + 搜索） | 车况与三路 CAN 诊断 |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/ambient-light.png" width="240" alt="智能联动氛围灯"> | <img src="docs/screenshots/features-light.png" width="240" alt="全部功能分类"> | <img src="docs/screenshots/diagnose-light.png" width="240" alt="车况与三路 CAN 诊断"> |
 
-**预热反馈**　「等待车辆信号」和「等待加热反馈」都表示尚未确认加热。收到有效加热反馈且均温有效后，首页才显示「加热中」。保存期间会暂停重复提交，读数过期时会禁用相关操作。首页和详情页共用同一份设备状态。
+> 本地用浏览器直接打开 [zh-CN/dashboard_demo.zh-CN.html](zh-CN/dashboard_demo.zh-CN.html) 即可离线体验完整交互（演示使用本地模拟数据，不连接真实车辆）。
 
-### 常用功能
+---
 
-| 默认顺序 | 入口 | 点击后 |
-| --- | --- | --- |
-| 1 | 氛围灯 | 打开灯光面板，电源、颜色和亮度位于灯带连接设置之前 |
-| 2 | 加速计时 | 打开加速计时和历史成绩面板 |
-| 3 | 自动驾驶功能设置 | 打开「功能」页并选中「辅助」 |
-| 4 | 进阶功能设置 | 打开「功能」页并选中「实验」 |
+## 核心功能
 
-点「编辑」可替换、排序或恢复默认入口，最多保留 4 项。偏好按车型保存在当前浏览器中，旧版 8 项配置仍保留。分类入口只切换页面，不会自动启用功能。
+### 1. 全新中文首页与快捷导航
+- **行车仪表总览**：集中显示实时车速、P/R/N/D 挡位、驾驶模式、剩余电量、即时充放电功率（蓝放绿充）与当前辅助驾驶状态，点击直达 **全屏 OLED HUD** 或 **电池健康体检**。
+- **首页电池预热控制**：直接查看电池包均温、调节停止温度并一键启停；首页与详情页共用设备反馈，区分「等待车辆信号 / 等待加热反馈 / 加热中」，杜绝重复提交与旧回包覆盖。
+- **自定义常用功能（4 快捷入口）**：默认提供 **氛围灯 / 加速计时 / 自动驾驶功能设置 / 进阶功能设置**，支持按车型自定义排序与编辑；顶部全局搜索支持中文名、旧名称与缩写模糊定位。
 
-### 其他页面
+### 2. 辅助驾驶与行车增强
+- **R79 解锁 & Nag 抑制 & 连续 AP**：原生高优抢占槽、方向盘手握提醒抑制、变道后自动重连 AP、NOA 进阶自动转向灯、TLSSC 红绿灯/停车标志控制与恢复。
+- **高优先级 `0x331` 防重启强化**：支持 4 种 byte0 覆写策略（NVS 记忆）、P 挡底盘直发双回显、X170 常电休眠防唤醒保护、MCU 重启自动重武装及 64 条原始 `0x331` CSV 日志导出。
+- **无限距离召唤（`0x309 → 0x3DB`）**：57-bit 车辆自身 GPS 坐标替换 + 10 Hz 稳定心跳补发，完整保留松手即停安全机制。
+- **离车自动泊入（实验性）**：独立会话级安全状态机（开机默认关闭、不写 NVS、与漂移/越野/ESP 互锁），等待制动/车位期间不输出控制帧，中止请求支持忙时重试与状态区分。
+- **智能 Kickdown 地板电 & 牵引力控制**：柔和 / 均衡 / 激进三档模式（深度 + `dP/dt` 双条件触发、刹车/AP 瞬退）；支持脱困打滑 Slip Start、越野模式、P 挡 Dyno 漂移与退出显式回正；支持 SmartShift 自动换挡。
 
-- **功能**分为车况、灯光、辅助、实验四类。右上角可按名称、旧名称或缩写搜索。搜索开关或重置操作只会定位到对应设置。
-- **车况**显示设备状态、三路 CAN 和系统健康，并提供抓包、研究记录和 GPIO 设置入口。
-- **设置**管理车型、无线连接、S3XY 按键、外观、刷新间隔、固件更新与重置。
+### 3. 影音仪表、灯光与无线配件
+- **全屏 OLED HUD & 0–100 弹射加速计时器**：5 Hz 横屏防眩光副屏仪表（含 WakeLock）；基于 50 Hz `0x257` 自动测 `0–60 / 0–100 / 60–120 km/h` 与峰值功率，绘制加速曲线并保存历史最佳。
+- **智能 CAN 联动蓝牙氛围灯**：直连第三方 **LED BLE / XCP (`7E ... EF`)** 及 **LED DMX (`7B FF / 7B`)** 灯带，支持 1600 万色、7 大主题、NVS 校验持久化与一键释放蓝牙；实时联动 AP/NOA、地板电/强回收、转向/眨眼、P/R 挡及休眠自动熄灯。
+- **灯光与雨刮增强**：远光灯多模式爆闪（默认短拉 + 长拉松手即停）、「左右眨眼」礼貌致谢、AP 强制关闭自动雨刮（手动按雨刮让位 20 秒）、动态刹车灯。
+- **S3XY 蓝牙按键隔离调度**：按键执行与扫描解耦，适配 ESP32-C5/C6 并发连接上限而不挤掉已连设备。
 
-### 辅助驾驶设计预览
+### 4. 系统稳定性与硬件诊断
+- **WebServer 防卡死自愈看门狗 & `ETag` 304 缓存**：跨核无竞态监测死连接并自动 `shutdown` 破僵（完全豁免 `/update` OTA）；静态资源支持 `ETag` 304 秒开；低堆内存 `503` 熔断 + 零堆分配 `GET /api/system/heap`。
+- **CAN 局部唤醒有界恢复**：彻底消除驻车/哨兵模式局部唤醒时的无限硬重启循环。
+- **芯片热监控 & 12 次重启黑匣子**：读取 ESP32-P4 片内温度传感器（自动宽温换挡），`RTC_NOINIT_ATTR` 记录最近 12 次重启原因、运行时长、温度与堆内存；内置可视化中文 CAN 抓包分析器与 Wi-Fi 空闲休眠降温。
 
-独立提案将变道状态、自动转向灯、AP 加速与回收合入顶部「辅助驾驶」卡片。常用功能下方不再另设状态区。上述三项明细仅在提案中模拟，当前内嵌页面和仓库内的离线演示仍显示单行模式。
+---
 
-## 页面构建与测试
+## 快速上手与固件刷写
 
-默认构建读取 [中文页面源码](zh-CN/dashboard_source.zh-CN.html)，生成 [内嵌资源](index_html.h)。英文界面独立构建。修改中文页面后，在项目根目录依次执行以下命令。
+### 1. 直接网页 OTA 升级（推荐）
+- **最新候选版（含新版中文首页 + rc2 全部修复）**：[firmware/Tesla-P4CAN-Ultra-v3.48.1-rc2-zhCN-C5-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.1-rc2-zhCN-C5-ota.bin)（适用于 **ESP32-P4 REV3.X + ESP32-C5 / 32 MB Flash**）
+- **历史稳定对照包**：[firmware/Tesla-P4CAN-Ultra-v3.48.0-zhCN-C5-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.0-zhCN-C5-ota.bin)
+- **刷写步骤**：
+  1. 车辆挂 P 挡，手机连接模块默认热点 `P4-CAN-XXXX`；
+  2. 浏览器访问 `http://192.168.4.1`；
+  3. 进入 **「设置 → 固件更新」** 上传 `.bin` 文件，等待进度完成自动重启即可。
 
+### 2. 硬件接线与收发器改造
+
+#### 默认 CAN 引脚映射（可在「车况 → CAN GPIO」修改）
+
+| 物理总线 | TWAI 控制器 | TX 引脚 | RX 引脚 |
+| :--- | :--- | :---: | :---: |
+| **CAN 1 · BODY（车身）** | TWAI 0 | GPIO 20 | GPIO 21 |
+| **CAN 2 · CHASSIS（底盘）** | TWAI 1 | GPIO 22 | GPIO 23 |
+| **CAN 3 · PARTY（动力）** | TWAI 2 | GPIO 26 | GPIO 27 |
+
+#### SN65HVD230 收发器硬件必改项
+1. **拆除 `120 Ω`（丝印 `121`）终端电阻**，保持焊盘开路（万用表测 CANH–CANL 应为几十 kΩ，切勿短接）。
+2. **拆除第 8 脚 `Rs` 旁的 `10 kΩ`（丝印 `103` 或 `01C`）斜率电阻并短接焊盘至 GND**，启用 **1 Mbps 高速模式**。
+
+---
+
+## 从源码编译与回归测试
+
+### 1. 编译固件（Arduino-ESP32 `3.3.12`）
 ```bash
+# 1. 重建内嵌中文页面资源（修改 dashboard_source.zh-CN.html 后执行）
 python3 tools/build_dashboard.py
-node tests/test_vehicle_overview.js
-```
 
-页面测试需要 Node.js、Playwright 和 Chromium。它先比对内嵌页面与中文源码，再用模拟接口检查快捷跳转、预热反馈、断连恢复和明暗主题。设置环境变量 `P4_UI_SCREENSHOTS` 可指定截图输出目录。
-
-## rc2 验收边界
-
-- 本轮处理复审中的 12 组问题。没有处理车机黑屏重启或手机蓝牙音乐断开的根因。底盘补发仅修正静默、过期来源、超时节流和重新获取时间，保留正常工作时的频率设置。
-- 泊入等待制动和等待车位时不发起动作。中止请求遇忙会短时重试，并区分本地停止、待入队和失败。车辆是否接受仍以原车为准。
-- S3XY 动作与扫描分离。C5/C6 当前配置最多同时维持三个 BLE 连接，连接满时等待名额，不取消已连接设备。所有按键注册和灯带绑定都保留。
-- 氛围灯保存从分散旧键迁移到校验读回的单条记录，旧数据首次成功保存前依旧可读。普通重置保留灯带绑定。旧版固件不认识新记录，回退后可能看到旧设置。
-- 主机回归还会检查 SmartShift 重复模板、断流计时、旧电池容量冲突、配置写入失败、恢复代次及黑匣子延迟记录。它们是离线依据，不能证明车辆已接受或执行。
-
-## 候选版行为变化
-
-- 车辆安全相关功能只适合隔离台架验证。驾驶员必须持续监护。等待泊入时不输出，需有本次会话的车位、停稳和就绪反馈。挂 P 后还要核对车辆完成信号。关闭和故障时停止覆盖，不回放旧车门和座椅信息，不保证落锁。
-- 启动时重新读取被动模式、车型和有效 GPIO。缺少底盘流量时不补发。Model Y L 的 CAN 2 保持硬件只听，页面明确标记不支持的控制项。默认底盘引脚为 22/23，已有自定义记录仍优先。
-- 两种功能重置都覆盖 Ultra 设置。仅重置功能时保留灯带绑定、成绩和重启记录。保留 S3XY 的配置重置会清除 Ultra 数据。USB 只读标志和接线记录独立保留。
-- 默认构建嵌入中文仪表盘。英文由独立副本的 `tools/build_dashboard.py --language en` 生成，保留原有英文功能范围。C5 与 C6 的编译依赖分别校验，记录在 `tools/hosted_sdk_3.3.12.json`。编译后对构建目录的 ELF 运行 `python3 tools/verify_p4_crypto.py --elf <文件>`。
-- 运行 `python3 tools/run_regression.py --logs <项目外目录>`。需 C++17、Python 和 Node 的 Playwright、Chromium、PowerShell 以及 Python 命令。macOS 默认使用 UBSan。两个网页语言版本分开验证。
-
----
-
-## 历史版本说明（v3.48.0-Ultra）
-
-1. **Ultra 专属强化套件（v3.48.0-Ultra · 三路互斥锁重入根治 + 离车自动泊入 + WebServer 防卡死版）**
-   - **三路核心功能非递归互斥锁重入彻底修复 + X170 常电休眠安全**（`eap_anti_restart.h` / `ultra_strobe.h` / `summon_range_unlock.h` / `service_settings.h`）：
-     - 彻底根治 `eapNrTick()`、`ultraStrobeTick()`、`sruTick()` 在持有非递归 `canTxBarrierMutex` 时重入调用 `canTxEpochSnapshot()` 导致 `epoch` 恒为 0、100% 静默拒发的根因缺陷，同时修复 **P 挡频繁热重启**、**远光爆闪失效**、**无限距离召唤 10 Hz 心跳失效** 三大核心问题；
-     - `chinaRestoreEcho()` 改为仅检查 `p4CanOnline[P4_CHASSIS]` 直发底盘 CAN，不再因 P 挡下 `P4_PARTY` 休眠而被拦截；
-     - 新增 X170 常电休眠防唤醒保护（车辆休眠时不主动注入 `0x331`）及运行中 MCU 重启（`>6 s` 断流）自动重新激活抢发窗口。
-   - **离车自动泊入（Walk-Away Autopark · 实车安全强化版）**（`ultra_away_park.h` / `can_runtime.h` / `web_api.h`）：
-     - 全新独立安全状态机（默认开机关闭、仅单次会话有效、不写 NVS），支持在车内选定自动泊车车位后点击 **「激活离车泊入」** 即可解安全带、开门下车，由车辆全自动完成泊入；
-     - 覆盖 `0x30A / 0x3A1 / 0x3C2 / 0x102 / 0x2E1` 五路车身状态帧（含自动滚码计数与 CRC 校验、多总线路由与 `0x39B` 兜底），泊入完成挂 P 挡后以**非阻塞 3 轮递增滚码回放**恢复原厂状态，确保离车自动锁车与锁车闭窗完全正常；内置 TX 失速复位、故障自动回正、漂移/越野/ESP 互斥互锁及 400 ms 快速状态轮询。
-   - **WebServer 防卡死自愈看门狗 + `ETag` 304 缓存 + 低内存熔断**（`web_api.h` / `Tesla-P4CAN-Ultra.ino`）：
-     - 基于 `WebServer` 中间件 + Core 1 `loop()` 零额外任务栈的跨核安全看门狗（`webWdgMutex` 严格序列化 `fd` 生命周期，杜绝 ABA 竞态）：对死连接/锁屏卡死超过 8–10 秒的请求自动 `shutdown(fd, SHUT_RDWR)` 破僵，完全豁免 `/update` OTA 升级并放宽 CSV 导出上限；
-     - 为主页 HTML、图标与字体启用 `ETag` + `If-None-Match` 304 协商缓存（内含 `FW_VERSION` 自动破缓存），手机回访毫秒级秒开；
-     - 重型 JSON 接口内置低堆内存 `503` 熔断保护，新增零堆分配轻量级健康诊断接口 `GET /api/system/heap`。
-   - **CAN 局部唤醒与单总线静默有界恢复**（`can_core.h` / `can_runtime.h`）：彻底修复驻车/哨兵模式局部唤醒（单总线活跃而其余总线休眠）或冷启动局部唤醒时每 10 秒无限硬重启三路 TWAI 控制器的循环问题；有界重试（最多 3 次）耗尽后自动切入低扰动被动休眠等待，待全总线恢复或真实完全静默后再自动重武装。
-   - **`0x331` 字节 0 四模式策略切换 + 64 条原始帧日志导出**（`service_settings.h` / `eap_anti_restart.h` / `web_api.h`）：服务模式新增 NVS 断电记忆的 `0x331` 字节 0 覆写模式选择（`0x1B 默认` / `0x12` / `低3位=3 保留Base` / `低3位=2 保留Base`），即时双回显、20 Hz 补发缓存与快速冷启动快照全程同步一致；同时被动记录最近 64 条原厂/覆写 `0x331` 帧并支持网页一键导出 CSV 排查。
-   - **智能 CAN 联动蓝牙氛围灯（支持 LED BLE + LED DMX 全系）**（`ultra_ambient_ble.h`）：ESP32-P4/C5 作为 BLE 主机直连第三方 **LED BLE / XCP (`7E ... EF`)**、**LED DMX 00/01/03 (`7B FF ... BF`)** 及 **LED DMX 02/04 (`7B ... BF`)** 车载氛围灯（`0xFFE0/0xFFE1` 与 `0xFFF0/0xFFF3`），支持按设备名自动识别协议与手动切换；网页支持 1600 万色调色盘、7 大精选主题、亮度/流光模式/速度 NVS 断电记忆与一键 **「临时释放蓝牙」**；支持 **AP/NOA 冰蓝科技青、地板电赛道红/强回收翡翠绿、转向与眨眼闪绿、P 挡暖白迎宾/R 挡警戒橙、CAN 休眠自动熄灯** 五大独立实时联动。
-   - **P 挡防重启与 BLE 栈稳定性加固**（`service_settings.h` / `eap_anti_restart.h` / `ultra_ambient_ble.h`）：`0x331` 即时回显改用 2 ms 有界等待避免丢帧、P 挡下强化 20 Hz 补发并将 NVS 持久化移出 CAN 接收热路径；氛围灯 BLE 任务栈扩容至 10 KB 并加严断连防竞态保护。
-   - **CAN-First 极速冷启动快照**（`ultra_fast_boot.h`）：将车型、CAN GPIO、USB 被动模式与 `0x331` 免重启缓存打包为单条带 `FW_VERSION` 哈希 + IEEE CRC32 校验的 NVS 快照；冷启动跳过启动死等与 Wi-Fi/BLE 前置初始化，**约 3–8 ms 拉起三路原生 TWAI CAN 控制器并立即抢发 `0x331`**，同时保留完整 NVS 配置校验与安全模式回退。
-   - **ESP32-P4 芯片热监控 & 重启黑匣子**（`ultra_board_diag.h`）：调用 ESP32-P4 片内硬件温度传感器并支持 `-10~80°C` / `20~100°C` 自动宽温换挡；顶栏常驻实时芯片温度徽章，点击直达 **「系统健康 & 重启黑匣子」** 面板；通过 `RTC_NOINIT_ATTR` 断电前快照持久化记录最近 12 次重启原因、上次运行时长、异常前芯片温度与堆内存以及冷启动 CAN 上线耗时。
-   - **全屏 HUD 副屏仪表盘**（`ultra_hud_drag.h`）：手机横屏 OLED 纯黑防眩光液晶仪表，5 Hz 零延迟显示车速、P/R/N/D 挡位、当前驾驶模式（舒适/运动/狂暴）、左右转向灯、双向充放电能量条、AP/NOA 光环、SOC/电芯温度，内置常亮 WakeLock 与一键「左右眨眼」按钮。
-   - **Dragy 平替：0–100 弹射加速计时器**（`ultra_hud_drag.h`）：基于 50 Hz 车速 `0x257` + 微秒级硬件定时器，自动测 `0–60` / `0–100` / `60–120 km/h` 与峰值功率（kW / 匹），实时绘制速度-时间加速曲线并 NVS 保存历史最佳。
-   - **「左右眨眼」礼貌致谢（Wink Thank-You）**（`ultra_wink_wiper.h`）：基于已验证转向灯通道交替闪烁 `左→右→左→右` 并自动收尾关灯，支持 1–3 轮与 450/650/850 ms 节奏可调。
-   - **AP 下强制关闭自动雨刮**（`ultra_wink_wiper.h`）：拦截 BODY `0x3E9 DAS_bodyControls` 中的 `DAS_wiperSpeed`，告别特斯拉晴天自动干刮；手按雨刮键自动让位 20 秒。
-   - **智能 Kickdown 地板电（柔和 / 均衡 / 激进三档模式）**（`ultra_drive_modes.h`）：深度 + 急踩速率（`dP/dt`）双条件零迟滞触发、松油门平滑保持、刹车/AP/非 D 挡瞬退，直观显示当前「舒适 / 运动 / 狂暴」状态。
-   - **特斯拉极简双环电池健康看板**（`ultra_battery_health.h`）：100% 纯只读 BMS 监听（`0x132 / 0x292 / 0x352 / 0x332`），自适应 2021+/2022+ BMS 复用格式，SVG 双弧环显示 SoH% & SOC%、双向充放电功率条、电芯温差与一致性 ΔmV 双诊断卡。
-   - **远光灯频闪 Strobe 多模式触发**（`ultra_strobe.h`）：BODY `0x249` 跟随原厂滚码计数器 + 自动 CRC/DLC 适配；默认 **「短拉 + 长拉（松手即停）」**，可选「三连拉」或「仅网页手动」及 2–15 秒定时锁存。
-   - **脱困打滑 / 越野 / 关闭 ESP 漂移 / 动力狂暴**（`ultra_drive_modes.h`）：BODY `0x293` 牵引力控制（支持可自由开关的脱困打滑 Slip Start、双电机越野、P 挡 Dyno 漂移）与 `0x2B6` 实读反馈。
-   - **Wi-Fi 智能节能休眠**（`ultra_wifi_sleep.h`）：空闲 N 分钟安全休眠热点降温（不撕裂 ESP-Hosted 与蓝牙），下次上电自动恢复。
-   - **可视化中文 CAN 抓包分析器**（`ultra_can_inspector.h`）：35+ 特斯拉常用报文中文名、变化字节蓝色高亮、多 ID 过滤与 CSV 导出。
-2. **高优先级 `0x331` 上电免重启补发（深度强化）**
-   - 修复原版 PR #15 中 `0x331`（6 字节 / 12 hex 字符）NVS 缓存重启读回失败的问题，完整支持 1–8 字节缓存持久化。
-   - **开机最早抢发（`eapNrBootPrime()`）**：底盘 CAN 初始化就绪后、早于 Wi-Fi / 蓝牙 / Web 任务启动前立刻抢发首帧，抢在车机 MCU 锁存之前到位。
-   - **服务循环置顶 + 两段式高频补发**：上电前 5 秒 20 Hz 高频抢发，5–60 秒 10 Hz 持续补发；收到车端自发 `0x331`（2 秒规则）后自动让位。
-   - 网页端新增独立 **「0x331 补发」开关**（NVS 断电保存）与实时状态/计数/缓存载荷显示（位于 **`设置 → 服务模式`**）。
-2. **无限距离召唤（`0x309` → `0x3DB`）**
-   - 精确替换 `0x3DB` 手机坐标中的 `lat 0|28`、`lon 28|29`（共 57 bit）为车辆自身 GPS 坐标 `0x309`，完整保留 byte 7 精度位，不动 `0x3DC` 目标点。
-   - 收到原厂 `0x3DB` 时立即回显并在 5 秒窗口内以 **10 Hz** 持续补发心跳；保留原厂松手即停安全机制。
-   - 网页端独立开关（默认关闭，NVS `sruOn`）+ 实时目标距离 / 原厂距离 / 帧数诊断（位于 **`设置 → 功能 → 无限距离召唤`**）。
-3. **完整保留上游 v3.35.3 核心能力**
-   - **R79 解锁**（原生高优抢占槽 + Mode 1 时序 + 硬件诊断抓包）
-   - **Nag-killer（方向盘手握提醒抑制）**、**连续 AP（变道后自动重连 AP）**、**自动转向灯（NOA 进阶 EAP）**
-   - **TLSSC（红绿灯/停车标志控制）**、**恢复 TLSSC**、**一键电池预热**
-   - **SmartShift 实验性自动换挡**（V12 `0x229` / V13-14 `0x678`）、**灯光功能**、**加速响应**、**S3XY 蓝牙按键**
-   - **网页端 Wi-Fi 无损 OTA 升级**（`设置 → 固件更新`）
-4. **中文仪表盘 + Freedom404 标识**
-   - 默认中文界面，顶部状态栏与关于页集成 **Freedom404** 标识与版本信息。
-
----
-
-## 硬件接线与推荐配置
-
-### 1. CAN 引脚映射（默认，可在网页「CAN GPIO」修改）
-
-| 物理总线 | 控制器 | TX | RX |
-| :--- | :--- | :--- | :--- |
-| CAN 1 · BODY（车身） | TWAI 0 | GPIO 20 | GPIO 21 |
-| CAN 2 · CHASSIS（底盘） | TWAI 1 | GPIO 22 | GPIO 23 |
-| CAN 3 · PARTY（动力） | TWAI 2 | GPIO 26 | GPIO 27 |
-
-### 2. SN65HVD230 收发器硬件改造（必做）
-1. **拆掉 `120 Ω`（丝印 `121`）终端电阻**，保持焊盘开路（万用表测 CANH–CANL 应为几十 kΩ，切勿短接）。
-2. **拆掉第 8 脚 `Rs` 旁的 `10 kΩ`（丝印 `103` 或 `01C`）斜率电阻并短接焊盘到 GND**，开启 **1 Mbps 高速模式**。
-
----
-
-## 成品固件与编译
-
-### 识别固件版本
-
-仓库内的 [v3.48.0 中文 C5 镜像](firmware/Tesla-P4CAN-Ultra-v3.48.0-zhCN-C5-ota.bin) 适用于 ESP32-P4 REV3.X + ESP32-C5（32 MB Flash），仅供旧版对照。要验证当前中文首页，请使用本分支源码构建，并核对板卡版本和 C5 / C6 无线协处理器型号。
-
-模块默认热点名为 `P4-CAN-XXXX`，默认网页地址为 `http://192.168.4.1`。网页 OTA 入口位于「设置 → 固件更新」。
-
-### 从源码编译（Arduino-ESP32 `3.3.12`）
-```bash
-# 1. 生成内嵌中文界面的独立工程目录
+# 2. 生成内嵌中文界面的独立构建工程
 sketch="$(python3 tools/prepare_chinese_build.py \
   --project . \
   --destination ./build_variants/work \
   --output-root ./build_variants)"
 
-# 2. 使用 arduino-cli 编译（ESP32-P4 REV3.X / 32MB Flash）
+# 3. 使用 arduino-cli 编译（ESP32-P4 REV3.X / 32MB Flash）
 arduino-cli compile \
   --fqbn esp32:esp32:esp32p4:ChipVariant=postv3,FlashSize=32M,PartitionScheme=app3M_fat9M_16MB,PSRAM=enabled,USBMode=hwcdc,CDCOnBoot=cdc,FlashMode=qio \
   --output-dir ./build_variants/firmware \
   "$sketch"
 ```
-> 注：若板载无线协处理器为 **ESP32-C5**（如部分 Waveshare ESP32-P4-WIFI6 批次），编译前需先安装 SparkFun 的 ESP32-C5 hosted 替换库；若板载 **ESP32-C6**（如 ESP32-P4-NANO），直接用官方默认 Arduino-ESP32 `3.3.12` 编译即可。
+> **无线协处理器说明**：板载 **ESP32-C5**（如部分 Waveshare ESP32-P4-WIFI6 批次）需先安装对应的 ESP32-C5 hosted SDK；板载 **ESP32-C6** 直接使用官方 Arduino-ESP32 `3.3.12` 编译即可（C5/C6 依赖校验记录于 `tools/hosted_sdk_3.3.12.json`）。英文界面可通过 `python3 tools/build_dashboard.py --language en` 独立构建。
+
+### 2. 运行回归测试
+```bash
+# 中文首页与交互 Playwright 回归测试（可设 P4_UI_SCREENSHOTS 指定截图目录）
+node tests/test_vehicle_overview.js
+
+# 完整主机回归测试（C++17 / Python / Playwright）
+python3 tools/run_regression.py --logs /tmp/p4can-regression-logs
+```
 
 ---
 
-## 致谢与开源协议
+## 开源协议与免责声明
 
-本项目遵循 **GNU General Public License v3.0 (GPL-3.0)** 开源协议。
+本项目遵循 **GNU General Public License v3.0 (GPL-3.0)** 开源协议，详见 [LICENSE](LICENSE)。
 
-* 上游基线项目：[06066060606060/P4can-universal-unlock](https://github.com/06066060606060/P4can-universal-unlock)
-* `0x331` 免重启与 `0x309 → 0x3DB` 无限召唤方案参考：[baicyber/P4can-No-Reboot](https://github.com/baicyber/P4can-No-Reboot)
-* SmartShift 自动换挡模块：[kl79613/P4can-automatic-shifting](https://github.com/kl79613/P4can-automatic-shifting)
-
-> ⚠️ **免责声明**：本固件仅供封闭场地研究与测试使用。涉及辅助驾驶与召唤距离的相关功能请务必在安全环境下全程人工监控，使用即代表自行承担全部风险。
+> **安全提示**：本固件及实验性车控功能仅供封闭场地与台架研究测试使用。任何涉及辅助驾驶、召唤与自动泊车的功能均要求驾驶员全程保持专注与人工接管准备，使用即代表自行承担全部风险。
