@@ -215,13 +215,12 @@ static inline void gearShiftServiceTick() {
 
   gearshift::Action action;
   gearshift::Config cfg;
-  gearshift::EngineState engineState;
+  gearshift::ExecutionEngine planned;
   gearshift::TemplateObserver templates;
   gearshift::SafetyInputs safety;
   gearshift::Decision decision;
   gearhintv12live::Inputs liveInputs;
   bool profileAvailable = false;
-  bool txFailed = false;
   CanFrame frame = {};
 
   // Snapshot/consume a decision under the observer lock. The outer recovery
@@ -295,10 +294,13 @@ static inline void gearShiftServiceTick() {
       }
     }
   }
-  action = gearShiftEngine.service(now, profileAvailable, safety, cfg,
+  // A candidate is provisional until driver admission. Same-press recovery
+  // remains conservative on a real driver error, never on a duplicate template.
+  planned=gearShiftEngine;
+  action = planned.service(now, profileAvailable, safety, cfg,
                                    decision, templates);
   gearShiftLastPrearm = prearm;
-  engineState = gearShiftEngine.state;
+  if (!action.send) gearShiftEngine=planned;
   gearShiftLastDeny = action.reason;
   if(prearm.speedCut) gearShiftLastDeny = gearshift::Deny::HardSpeedCut;
   gearShiftLastSafety = safety;
@@ -315,20 +317,25 @@ static inline void gearShiftServiceTick() {
     memcpy(frame.data, action.data, sizeof(frame.data));
     const bool stable=gearShiftProfileAvailable(cfg) &&
         __atomic_load_n(&gearHintRevision,__ATOMIC_ACQUIRE)==revision;
-    const esp_err_t result = stable ? p4CanSendFrame(&frame) : (esp_err_t)-1;
-    gearShiftLastTxResult = static_cast<int32_t>(result);
-    gearShiftLastTxMs = now;
-    txFailed = result != ESP_OK;
-    if (txFailed) {
+    if (!stable) {
       portENTER_CRITICAL(&gearShiftMux);
-      gearShiftEngine.state.state = gearshift::ExecutionState::Failed;
-      gearShiftEngine.state.resultMs = now;
-      gearShiftEngine.state.lastAttemptMs = now;
-      if (gearShiftEngine.state.failures != UINT32_MAX) ++gearShiftEngine.state.failures;
-      engineState = gearShiftEngine.state;
-      gearShiftLastDeny = gearshift::Deny::TxFailed;
+      gearShiftLastDeny=gearshift::Deny::InputChanged;
       portEXIT_CRITICAL(&gearShiftMux);
+      return;
     }
+    const esp_err_t result=p4CanSendFrame(&frame);
+    portENTER_CRITICAL(&gearShiftMux);
+    gearShiftLastTxResult=static_cast<int32_t>(result);
+    gearShiftLastTxMs=now;
+    if (result!=ESP_OK) {
+      planned.state.sends=gearShiftEngine.state.sends;
+      planned.state.state=gearshift::ExecutionState::Failed;
+      planned.state.resultMs=now;
+      if (planned.state.failures!=UINT32_MAX) ++planned.state.failures;
+      gearShiftLastDeny=gearshift::Deny::TxFailed;
+    }
+    gearShiftEngine=planned;
+    portEXIT_CRITICAL(&gearShiftMux);
   }
 }
 

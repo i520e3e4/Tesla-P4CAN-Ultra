@@ -5,7 +5,7 @@
 
 // Only the two dashboard features are instantiated. All output uses physical BODY.
 struct LightingTemplate {
-  bool valid=false, sent=false;
+  bool valid=false, sent=false, wipeApplied=false;
   uint32_t ms=0, sentMs=0;
   uint8_t data[8]={}, last[8]={}, counter=0;
 };
@@ -68,7 +68,7 @@ static void lightingObserve(uint8_t bus,uint32_t id,uint8_t dlc,const uint8_t *d
         (stalk?((data[1]&0xf0u)==(t.last[1]&0xf0u)&&memcmp(data+2,t.last+2,2)==0):memcmp(data,t.last,6)==0);
       const bool checksum=stalk?data[0]==leftStalkChecksumPure(data,data[1]&15u):data[7]==teslaAdditiveChecksumPure(0x3e9u,data);
       if(!echo&&checksum){
-        t.valid=true;t.ms=ms;memcpy(t.data,data,dlc);
+        t.wipeApplied=false;t.valid=true;t.ms=ms;memcpy(t.data,data,dlc);
         if(!stalk||s.train.left==0)t.counter=stalk?(data[1]&15u):(data[6]>>4);
         if(stalk){
           const uint8_t push=(data[1]>>4)&3u;
@@ -100,7 +100,7 @@ static void lightingService(){
   const bool blinkerBusy=activeTurn!=STALK_IDLE||blinkerTxRequestState.pendingDir!=0u;
   portEXIT_CRITICAL(&blinkAMux);
   const bool wipe=ultraWiperRequested(now);
-  bool appliedWipe=false;
+  bool appliedWipe=false;uint32_t templateMs=0;
   CanFrame out={};out.bus=P4_BODY;bool send=false,stalkSend=false;uint8_t counter=0;bool requested=false;
   portENTER_CRITICAL(&lightingSettingsMux);
   auto &s=lightingState;
@@ -133,7 +133,13 @@ static void lightingService(){
     }else if(s.body.valid&&uint32_t(now-s.body.ms)<=1500u&&uint32_t(now-s.lastBodyAttempt)>=20u&&(beam||requested||s.dynSent||pendingWipe)){
       send=true;out.can_id=0x3e9u;out.can_dlc=8;memcpy(out.data,s.body.data,8);
       // Preserve the car's brake request and all unrelated bits. No beam write on stop.
-      if(freshWipe){out.data[0]&=0x0fu;appliedWipe=true;}
+      // Only a fresh source may initiate a wiper override. Recomposition
+      // for a brake/beam change must not restore a stale original request.
+      templateMs=s.body.ms;
+      if(wipe && (freshWipe || s.body.wipeApplied)){
+        out.data[0]&=0x0fu;
+        appliedWipe=true;
+      }
       if(requested)lightingApplyDynamicBrakePure(out.data,true);
       if(beam)lightingApplyApForcedHighBeamPure(out.data,true,true);
       counter=(s.body.counter+1u)&15u;out.data[6]=(out.data[6]&15u)|(counter<<4);
@@ -148,7 +154,11 @@ static void lightingService(){
     portENTER_CRITICAL(&lightingSettingsMux);
     if(result==ESP_OK){
       lightingTxOk++;auto &t=stalkSend?s.stalk:s.body;t.counter=counter;t.sent=true;t.sentMs=now;memcpy(t.last,out.data,out.can_dlc);
-      if(stalkSend)lightingAp1PushSentPure(s.train);else s.dynSent=requested;
+      if(stalkSend)lightingAp1PushSentPure(s.train);
+      else {
+        s.dynSent=requested;
+        if (s.body.ms==templateMs) s.body.wipeApplied=appliedWipe;
+      }
     }else lightingTxFail++;
     portEXIT_CRITICAL(&lightingSettingsMux);
   }

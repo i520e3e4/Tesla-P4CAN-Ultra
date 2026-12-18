@@ -35,6 +35,7 @@ static constexpr int16_t  ULTRA_TEMP_INVALID_X10 = -32768;
 static constexpr uint8_t ULTRA_RB_FLAG_FASTBOOT  = 0x01u;
 static constexpr uint8_t ULTRA_RB_FLAG_PREV_RTC  = 0x02u;
 static constexpr uint8_t ULTRA_RB_FLAG_PRIME_OK  = 0x04u;
+static constexpr uint8_t ULTRA_RB_FLAG_PRIME_SECONDS=0x08u;
 
 struct __attribute__((packed)) UltraRtcBreadcrumb {
   uint32_t magic;
@@ -258,6 +259,15 @@ static uint16_t ultraBoardUsToTenthsMs(uint32_t us) {
 
 // Call once per boot AFTER CAN controllers & tasks are already running
 // (zero latency added to cold-boot CAN startup).
+// Preserve the old record layout and mark second-resolution times when a
+// deferred admission is outside the legacy tenths-of-a-millisecond range.
+static void ultraBoardStampAdmission(UltraRebootEntry &entry,uint32_t us) {
+  entry.flags |= ULTRA_RB_FLAG_PRIME_OK;
+  if (us>6553400u) {
+    entry.flags |= ULTRA_RB_FLAG_PRIME_SECONDS;
+    entry.bootPrimeMsX10=uint16_t((uint64_t(us)+500000u)/1000000u);
+  } else entry.bootPrimeMsX10=ultraBoardUsToTenthsMs(us);
+}
 static bool uBoardLogPersisted=false;
 static void ultraBoardRecordBoot() {
   const esp_reset_reason_t reason = esp_reset_reason();
@@ -285,10 +295,10 @@ static void ultraBoardRecordBoot() {
   e.bootSeq        = log.totalBoots;
   e.resetReason    = uBoardResetReason;
   e.flags          = (uFastBootHit ? ULTRA_RB_FLAG_FASTBOOT : 0u) |
-                     (prevRtcValid ? ULTRA_RB_FLAG_PREV_RTC : 0u) |
-                     (eapNrBootPrimeOk ? ULTRA_RB_FLAG_PRIME_OK : 0u);
+                     (prevRtcValid ? ULTRA_RB_FLAG_PREV_RTC : 0u);
   e.bootCanMsX10   = ultraBoardUsToTenthsMs(uBootCanReadyUs);
-  e.bootPrimeMsX10 = uBootPrimeRecorded ? ultraBoardUsToTenthsMs(uBootPrimeUs) : 0xFFFFu;
+  e.bootPrimeMsX10=0xFFFFu;
+  if (__atomic_load_n(&uBootPrimeRecorded,__ATOMIC_ACQUIRE)) ultraBoardStampAdmission(e,uBootPrimeUs);
   e.prevTempCx10   = prevRtcValid ? prev.chipTempCx10 : ULTRA_TEMP_INVALID_X10;
   e.prevUptimeSec  = prevRtcValid ? prev.uptimeSec : 0u;
   e.prevHeapKb     = prevRtcValid ? prev.freeHeapKb : 0u;
@@ -311,6 +321,8 @@ static void ultraBoardRecordBoot() {
 }
 
 static bool ultraBoardClearLog() {
+  UltraStorageGuard guard;
+  if(!guard || canMaintenanceActive())return false;
   UltraRebootLogBlob log{};
   log.magic      = ULTRA_BOARD_LOG_MAGIC;
   log.version    = ULTRA_BOARD_LOG_VER;
@@ -328,10 +340,31 @@ static bool ultraBoardClearLog() {
   return ok;
 }
 
+static void ultraBoardPatchAdmission() {
+  if (!__atomic_load_n(&uBootPrimeRecorded,__ATOMIC_ACQUIRE) || canMaintenanceActive()) return;
+  UltraStorageGuard guard(0);
+  if(!guard || canMaintenanceActive())return;
+  UltraRebootLogBlob next{};
+  portENTER_CRITICAL(&uBoardMux);
+  const bool available=uBoardLogLoaded && uBoardLogCache.count;
+  if (available) next=uBoardLogCache;
+  portEXIT_CRITICAL(&uBoardMux);
+  if (!available) return;
+  auto &entry=next.entries[(next.head+ULTRA_BOARD_LOG_CAP-1u)%ULTRA_BOARD_LOG_CAP];
+  if(entry.bootSeq!=uBoardBootSeq || (entry.flags&ULTRA_RB_FLAG_PRIME_OK))return;
+  ultraBoardStampAdmission(entry,uBootPrimeUs);
+  const bool saved=ultraBoardSaveLogToNvs(next);
+  portENTER_CRITICAL(&uBoardMux);
+  if(saved) uBoardLogCache=next;
+  uBoardLogPersisted=saved;
+  portEXIT_CRITICAL(&uBoardMux);
+}
+
 static void ultraBoardDiagTick() {
   const uint32_t now = (uint32_t)millis();
   if ((uint32_t)(now - uTempLastSampleMs) < 2000u) return;
   uTempLastSampleMs = now;
+  ultraBoardPatchAdmission();
   ultraBoardSampleTempNow();
   ultraBoardWriteRtcBreadcrumb();
 }
@@ -427,7 +460,7 @@ static String ultraBoardStatsJson() {
       const bool hasTemp  = hasPrev && (e.prevTempCx10 != ULTRA_TEMP_INVALID_X10);
       if (hasCan) snprintf(canBuf, sizeof(canBuf), "%.1f", (double)e.bootCanMsX10 / 10.0);
       else strcpy(canBuf, "null");
-      if (hasPrime) snprintf(primeBuf, sizeof(primeBuf), "%.1f", (double)e.bootPrimeMsX10 / 10.0);
+      if (hasPrime) snprintf(primeBuf, sizeof(primeBuf), "%.1f", (double)e.bootPrimeMsX10 * ((e.flags & ULTRA_RB_FLAG_PRIME_SECONDS)?1000.0:0.1));
       else strcpy(primeBuf, "null");
       if (hasTemp) snprintf(tempBuf, sizeof(tempBuf), "%.1f", (double)e.prevTempCx10 / 10.0);
       else strcpy(tempBuf, "null");

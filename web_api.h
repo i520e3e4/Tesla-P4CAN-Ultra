@@ -4191,7 +4191,7 @@ static bool resetFirmwareSettingsPreserveProfileAndBle() {
     p.end();
   }
   ultraFastBootInvalidate();
-  return resetUltraFeatureKeys() && ok;
+  return resetAmbientFeatureConfig() && resetUltraFeatureKeys() && ok;
 }
 
 static bool factoryResetAllNvs() {
@@ -4847,7 +4847,7 @@ static void httpServiceSettingsStats(){
   jw.finish();server.send(200,"application/json",json);
 }
 static void httpServiceSettingsEnter(){if(serviceSettingsEnter()!=ESP_OK){server.send(409,"application/json","{\"error\":\"tx-unavailable\"}");return;}httpServiceSettingsStats();}
-static void httpServiceSettingsRestore(){if(activeProfileIsYl()){server.send(409,"application/json",R"({"error":"CAN 2 仅监听"})");return;}bool enabled;if(!httpBoolArg("enabled",enabled)){server.send(400,"application/json","{\"error\":\"invalid-enabled\"}");return;}if(!serviceSettingsSetRestore(enabled)){server.send(503,"application/json","{\"error\":\"save-failed-or-busy\"}");return;}if(enabled&&eapNrEnabled){if(eapNrFrameValid&&!eapNrPersisted)eapNrPersistFrame();eapNrArmedMs=0;eapNrBurst=0;eapNrStockMs=0;eapNrLastReplayMs=0;}httpServiceSettingsStats();}
+static void httpServiceSettingsRestore(){if(activeProfileIsYl()){server.send(409,"application/json",R"({"error":"CAN 2 仅监听"})");return;}bool enabled;if(!httpBoolArg("enabled",enabled)){server.send(400,"application/json","{\"error\":\"invalid-enabled\"}");return;}if(!serviceSettingsSetRestore(enabled)){server.send(503,"application/json","{\"error\":\"save-failed-or-busy\"}");return;}if(enabled&&eapNrEnabled){if(eapNrFrameValid&&!eapNrPersisted)eapNrPersistFrame();eapNrArmedMs=0;eapNrBurst=0;eapNrAttemptMs=0;eapNrLastReplayMs=0;}httpServiceSettingsStats();}
 static void httpServiceSettingsMode(){
   if(activeProfileIsYl()){server.send(409,"application/json",R"({"error":"CAN 2 仅监听"})");return;}
   if(!server.hasArg("mode")){server.send(400,"application/json","{\"error\":\"missing-mode\"}");return;}
@@ -4986,12 +4986,12 @@ static void httpUltraAwayParkControl(){
   if(server.hasArg("enabled")){
     bool en=false;
     if(!httpBoolArg("enabled",en)){server.send(400,"application/json","{\"ok\":false,\"error\":\"invalid-enabled\"}");return;}
-    (void)ultraAwayParkSetEnabled(en);
-    server.send(200,"application/json",ultraAwayParkStatsJson());
+    const bool complete=ultraAwayParkSetEnabled(en);
+    server.send(complete?200:202,"application/json",ultraAwayParkStatsJson());
     return;
   }
-  if(act=="enable"){ (void)ultraAwayParkSetEnabled(true); server.send(200,"application/json",ultraAwayParkStatsJson()); return; }
-  if(act=="disable"){ (void)ultraAwayParkSetEnabled(false); server.send(200,"application/json",ultraAwayParkStatsJson()); return; }
+  if(act=="enable"){ const bool complete=ultraAwayParkSetEnabled(true); server.send(complete?200:409,"application/json",ultraAwayParkStatsJson()); return; }
+  if(act=="disable"){ const bool complete=ultraAwayParkSetEnabled(false); server.send(complete?200:202,"application/json",ultraAwayParkStatsJson()); return; }
   if(act=="begin"){
     String err;
     if(!ultraAwayParkBegin(err)){
@@ -5004,8 +5004,8 @@ static void httpUltraAwayParkControl(){
     return;
   }
   if(act=="abort"||act=="reset"){
-    (void)ultraAwayParkAbort();
-    server.send(200,"application/json",ultraAwayParkStatsJson());
+    const bool complete=ultraAwayParkAbort();
+    server.send(complete?200:202,"application/json",ultraAwayParkStatsJson());
     return;
   }
   server.send(400,"application/json","{\"ok\":false,\"error\":\"invalid-action\"}");
@@ -5070,37 +5070,49 @@ static void httpUltraAmbientUpdate(){
   const bool saveNeeded=hasEn||hasPwr||hasProto||hasMode||hasCol||hasBri||hasEff||hasSpd||hasAp||hasKd||hasTrn||hasGr||hasSlp||doUnbind||hasBind;
   const bool preview=hasProto||hasMode||hasCol||hasBri||hasEff||hasSpd;
   const bool needReconn=doUnbind||hasBind;
-  const uint32_t previewUntil=(uint32_t)millis()+6000u;
-
-  portENTER_CRITICAL(&uAmbMux);
-  if(hasEn){ uAmbEnabled=vEn; if(vEn) uAmbReleased=false; }
-  if(hasPwr) uAmbPower=vPwr;
-  if(hasRel) uAmbReleased=vRel;
-  if(hasProto) uAmbProtoCfg=vProto;
-  if(hasMode) uAmbMode=vMode;
-  if(hasCol){ uAmbR=vR; uAmbG=vG; uAmbB=vB; uAmbMode=0u; }
-  if(hasBri) uAmbBri=vBri;
-  if(hasEff){ uAmbEffect=vEff; uAmbMode=1u; }
-  if(hasSpd) uAmbSpeed=vSpd;
-  if(hasAp) uAmbSyncAp=vAp;
-  if(hasKd) uAmbSyncKd=vKd;
-  if(hasTrn) uAmbSyncTurn=vTrn;
-  if(hasGr) uAmbSyncGear=vGr;
-  if(hasSlp) uAmbSyncSleep=vSlp;
-  if(doUnbind){ uAmbMac[0]='\0'; uAmbName[0]='\0'; uAmbAddrType=0u; }
-  if(hasBind){
-    strncpy(uAmbMac,bindMac,sizeof(uAmbMac)-1); uAmbMac[sizeof(uAmbMac)-1]='\0';
-    strncpy(uAmbName,bindName,sizeof(uAmbName)-1); uAmbName[sizeof(uAmbName)-1]='\0';
-    uAmbAddrType=bindType;
-    uAmbEnabled=true; uAmbReleased=false;
-  }
-  if(preview) uAmbManualPreviewEnd=previewUntil;
-  __atomic_store_n(&uAmbForceSync,true,__ATOMIC_RELEASE);
-  if(needReconn) uAmbBleDropped=true;
-  portEXIT_CRITICAL(&uAmbMux);
-
-  if(saveNeeded && !ultraAmbientSaveConfig()){
-    server.send(503,"application/json",R"({"error":"配置已临时生效，持久化失败，请重试"})");
+  const auto apply=[&]()->bool{
+    UltraStorageGuard guard;
+    if(!guard || canMaintenanceActive())return false;
+    portENTER_CRITICAL(&uAmbMux);
+    UltraAmbientConfig next=uAmbConfig;
+    bool released=uAmbReleased;
+    portEXIT_CRITICAL(&uAmbMux);
+    if(hasEn){ next.enabled=vEn; if(vEn) released=false; }
+    if(hasPwr) next.power=vPwr;
+    if(hasRel) released=vRel;
+    if(hasProto) next.protoCfg=vProto;
+    if(hasMode) next.mode=vMode;
+    if(hasCol){ next.r=vR; next.g=vG; next.b=vB; next.mode=0u; }
+    if(hasBri) next.bri=vBri;
+    if(hasEff){ next.effect=vEff; next.mode=1u; }
+    if(hasSpd) next.speed=vSpd;
+    if(hasAp) next.syncAp=vAp;
+    if(hasKd) next.syncKd=vKd;
+    if(hasTrn) next.syncTurn=vTrn;
+    if(hasGr) next.syncGear=vGr;
+    if(hasSlp) next.syncSleep=vSlp;
+    if(doUnbind){ next.mac[0]='\0'; next.name[0]='\0'; next.addrType=0u; }
+    if(hasBind){
+      strncpy(next.mac,bindMac,sizeof(next.mac)-1); next.mac[sizeof(next.mac)-1]='\0';
+      strncpy(next.name,bindName,sizeof(next.name)-1); next.name[sizeof(next.name)-1]='\0';
+      next.addrType=bindType;
+      next.enabled=true; released=false;
+    }
+    const bool saved=!saveNeeded || ultraAmbWriteConfig(next);
+    portENTER_CRITICAL(&uAmbMux);
+    if(saveNeeded) uAmbStorageFault=!saved;
+    if(saved) {
+      uAmbConfig=next;
+      uAmbReleased=released;
+      if(preview) uAmbManualPreviewEnd=uint32_t(millis())+6000u;
+      __atomic_store_n(&uAmbForceSync,true,__ATOMIC_RELEASE);
+      if(needReconn) uAmbBleDropped=true;
+    }
+    portEXIT_CRITICAL(&uAmbMux);
+    return saved;
+  };
+  if(!apply()){
+    server.send(503,"application/json",R"({"error":"配置保存未确认，当前运行设置未改变，请重试"})");
     return;
   }
   server.send(200,"application/json",ultraAmbientStatsJson());

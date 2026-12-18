@@ -21,6 +21,8 @@ bool requestBlinkerTx(uint8_t d,uint8_t src,uint32_t token,uint32_t now,bool win
 #include "ultra_wink_wiper.h"
 bool sruCarValid=true,sruStockValid=true,sruGoalValid=true;
 uint32_t sruCarEpoch=1,sruStockEpoch=1,eapNrStockMs=1;
+bool eapNrAwaitStock=false;
+uint32_t eapNrAttemptMs=0,eapNrConsumedRxMs=0;
 #include "ultra_recovery.h"
 static void sample(bool ready=true,int gear=4,bool parked=false) {
   auto &c=uApStock293[0];c.valid=true;c.dlc=8;c.ms=tmMs;
@@ -36,8 +38,15 @@ int main(){
  sample(false);ultraAwayParkSetEnabled(true);
  assert(ultraAwayParkBegin(err));
  assert(!uApSimActiveLocked());
+ uApDasReady=true;uApDasWaitBrake=true;ultraAwayParkTick();
+ assert(uApPhase==UAP_ARMED && !countTx);
+ uApDasWaitBrake=false;uApSlotType=3;ultraAwayParkTick();
+ assert(uApPhase==UAP_BEGIN && uApActiveDir==4);
  ultraDriveSetModes(1,-1,-1,-1);
  assert(!uSlipStartOn);
+ tmMs+=50;sample();ultraAwayParkTick();
+ assert(uApPhase==UAP_FAULT && uApLastReason==UAP_REASON_FEEDBACK && !countTx);
+ assert(ultraAwayParkBegin(err));
  for(int i=0;i<100;i++){tmMs+=50;sample();ultraAwayParkTick();}
  assert(uApPhase!=UAP_PARKING && uApLastReason==UAP_REASON_TX_STALL);
  assert(!uApSessionTxOk);
@@ -61,6 +70,7 @@ int main(){
    uint8_t v[8]={0,0x80,0x20};
    ultraDriveObserve(P4_BODY,0x257,8,v,1,tmMs);ultraAwayParkTick();
  };
+ move();assert(uApPhase==UAP_BEGIN && !uApSimActiveLocked());
  move();assert(uApPhase==UAP_PARKING);
  gateParked=true;
  for(int i=0;i<15;i++)move();
@@ -70,6 +80,49 @@ int main(){
  sample();assert(ultraAwayParkBegin(err));ultraAwayParkTick();move();
  tmMs+=700;uApStock293[0].ms=tmMs;ultraAwayParkTick();
  assert(uApPhase==UAP_FAULT && !uApSimActiveLocked());
+ // Aborting a never-launched, timed out session must not generate a vehicle request.
+ ultraResetForCanRecovery();countTx=0;
+ sample(false);ultraAwayParkSetEnabled(true);assert(ultraAwayParkBegin(err));
+ tmMs+=30001;sample(false);ultraAwayParkTick();assert(uApPhase==UAP_FAULT);
+ ultraAwayParkAbort();assert(!countTx);
+ sample();assert(ultraAwayParkBegin(err));ultraAwayParkTick();
+ for(int n=0;n<6;n++){
+   tmMs+=50;sample();uint8_t noise[8]={0,0x50,0x1f};
+   ultraDriveObserve(0,0x257,8,noise,1,tmMs);ultraAwayParkTick();
+   assert(uApPhase!=UAP_PARKING && !uApSimActiveLocked());
+ }
+ move();move();assert(uApPhase==UAP_PARKING);
+ tmMs+=50;sample(false,3);uApDasWaitBrake=true;int prev=countTx;
+ assert(!uApSimActiveLocked());ultraAwayParkTick();assert(uApPhase==UAP_FAULT && countTx==prev);
+ uApDasWaitBrake=false;ultraAwayParkSetEnabled(false);
+ ultraAwayParkSetEnabled(true);sample();assert(ultraAwayParkBegin(err));ultraAwayParkTick();
+ move();move();assert(uApPhase==UAP_PARKING);
+ tmMs+=50;sample(true,1,false);prev=countTx;ultraAwayParkTick();
+ assert(!uApSimActiveLocked() && countTx==prev && uApPhase!=UAP_DONE);
+ held=true;assert(!ultraAwayParkSetEnabled(false));held=false;
+ assert(uApLastErr!=0 && uApPhase==UAP_ABORTING && !uApEnabled);
+ tmMs+=50;sample();ultraAwayParkTick();
+ assert(uApPhase==UAP_IDLE && countTx==prev+1 && uApLastErr==0);
+ // Return to P after just one real movement observation. Do not resend
+ // while waiting for feedback, including on each new stock packet.
+ ultraAwayParkSetEnabled(true);sample();assert(ultraAwayParkBegin(err));
+ ultraAwayParkTick();move();prev=countTx;
+ for (int i=0;i<80;++i) {
+   tmMs+=50;sample(true,1,false);
+   uint8_t control[8]={};control[7]=teslaAdditiveChecksumPure(0x293,control);
+   ultraAwayParkObserve(0,0x293,8,control,tmMs);
+   ultraAwayParkTick();
+ }
+ assert(countTx==prev && !uApSimActiveLocked() && uApPhase!=UAP_DONE);
+ ultraResetForCanRecovery();
+ yl=true;uint8_t stopped[8]={0,0x40,0x1f};ultraDriveObserve(P4_PARTY,0x257,8,stopped,1,tmMs);
+ uint8_t parked[8]={};parked[2]=32;
+ ultraDriveObserve(P4_PARTY,0x118,8,parked,1,tmMs);
+ assert(uKdGear==1 && ultraDriveSetModes(-1,-1,1,-1));
+ uint8_t drive[8]={};drive[2]=128;
+ ultraDriveObserve(P4_PARTY,0x118,8,drive,1,tmMs+1);
+ assert(uKdGear==4 && !uEspOffOn && !ultraOwnsChassis());
+ yl=false;ultraResetForCanRecovery();
  countTx=0;ultraAwayParkSetEnabled(false);countTx=0;
  uApStock102.valid=true;uApStock102.ms=tmMs-9000;uApStock102.dlc=8;
  ultraAwayParkSetEnabled(false);
@@ -85,6 +138,17 @@ int main(){
  ultraHudStatsJson();assert(kv["speedOk"]=="1" && kv["powerKw"]=="-4.0");
  tmMs+=60000;ultraHudStatsJson();assert(kv["speedOk"]=="0" && kv["powerOk"]=="0");
  ultraBatteryStatsJson();assert(kv["hvSeen"]=="0");
+ for(unsigned nominal:{512u,513u,514u}) {
+   ultraResetForCanRecovery();
+   uint64_t raw=uint64_t(nominal)|(200ULL<<11)|(200ULL<<22)|(200ULL<<33);
+   uint8_t d[8];memcpy(d,&raw,8);
+   for(int k=0;k<20;k++){
+     tmMs+=100;ultraBatteryObserve(P4_BODY,0x352,8,d,tmMs);
+     if(k==0)assert(!uBatt352Seen);
+   }
+   assert(uBatt352Seen && !uBatt352MuxMode && uBattFullKwhX10==nominal);
+ }
+ ultraResetForCanRecovery();
  uint64_t legacy=514ULL|(200ULL<<11);
  uint8_t energy[8]={};memcpy(energy,&legacy,8);ultraBatteryObserve(0,0x352,8,energy,tmMs);
  assert(!uBatt352MuxMode);
@@ -100,7 +164,13 @@ int main(){
    uint8_t f[8]={};f[1]=(raw&15)<<4;f[2]=raw>>4;
    ultraHudDragObserve(0,0x257,8,f,tmMs);
  };
- speed(500);tmMs+=20;speed(525);tmMs+=25000;speed(1750);assert(!uPb0100Ms);
+ speed(500);tmMs+=20;speed(525);tmMs+=25000;
+ auto stale=ultraDragStatsJson();
+ assert(stale.find("\"speedOk\":false")!=String::npos && uDragState==UDRAG_IDLE && !uHudSpeedKphX10);
+ speed(1750);assert(!uPb0100Ms);
+ uint8_t stock;passive=true;ultraDriveSetModes(-1,-1,-1,1);
+ assert(ultraDriveEffectiveModeSnapshot(stock)==stock && stock==255);
+ passive=false;ultraDriveSetModes(-1,-1,-1,0);
  speed(500);tmMs+=20;speed(525);
  for(int i=1;i<=20;i++){tmMs+=250;speed(525+62*i);}
  assert(uPb0100Ms==5000 && uPbDirty);

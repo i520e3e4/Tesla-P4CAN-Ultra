@@ -13,8 +13,10 @@ constexpr int ESP_OK=0,pdTRUE=1,TWAI_STATE_RUNNING=1,P4_CAN_COUNT=3,P4_BODY=0,VE
 #define pdMS_TO_TICKS(x) (x)
 using portMUX_TYPE=int;
 #define portMUX_INITIALIZER_UNLOCKED 0
+static void publishAtUnlock(int*);
+static bool duplicateAtUnlock=false;
 std::map<int*,bool> locks;
-void portENTER_CRITICAL(int *p){assert(!locks[p]);locks[p]=true;}void portEXIT_CRITICAL(int*p){assert(locks[p]);locks[p]=false;}
+void portENTER_CRITICAL(int *p){assert(!locks[p]);locks[p]=true;}void portEXIT_CRITICAL(int*p){assert(locks[p]);locks[p]=false;publishAtUnlock(p);}
 int canTxBarrierMutex=1;bool barrierHeld=false;
 int xSemaphoreTake(int,uint32_t){if(barrierHeld)return 0;barrierHeld=true;return 1;}void xSemaphoreGive(int){assert(barrierHeld);barrierHeld=false;}
 uint32_t clockMs=0;uint32_t millis(){return clockMs;}void vTaskDelay(int){}
@@ -64,11 +66,19 @@ struct AutoFixture {
 };
 
 void tick(AutoFixture &f){f.step();clockMs=f.now;uint8_t t[3]={gearshift::v12Checksum(0,f.tick&15),uint8_t(f.tick&15),1};gearHintDisplayObserveRaw(0,0x229,3,false,false,t);gearShiftServiceTick();}
+static void publishAtUnlock(int* p){
+ if(!duplicateAtUnlock || p!=&gearHintDisplayMux || !barrierHeld)return;
+ duplicateAtUnlock=false;
+ auto copy=gearShiftTemplateObserver.v12;
+ gearHintDisplayObserveRaw(0,0x229,copy.dlc,false,false,copy.data);
+}
 int main(){
  gearShiftConfigLoad();assert(!gearShiftConfig.enabled);gearshift::Config cfg;cfg.enabled=true;cfg.protocol=gearshift::Protocol::V12;cfg.speedBus=0;assert(gearShiftConfigSave(cfg));
  gearShiftConfig={};gearShiftConfigLoad();assert(gearShiftConfig.enabled&&gearShiftConfig.speedBus==0);
  AutoFixture f;f.brake=0x2f;for(int i=0;i<35;i++)tick(f);
- assert(sent==0);f.brake=0xcf;tick(f);assert(sent==1&&last.can_id==0x229&&last.can_dlc==3);assert((last.data[1]>>4)==4);
+ assert(sent==0);f.brake=0xcf;duplicateAtUnlock=true;tick(f);
+ assert(!duplicateAtUnlock && gearShiftEngine.state.sends==1 && !gearShiftEngine.state.failures);
+ assert(sent==1&&last.can_id==0x229&&last.can_dlc==3);assert((last.data[1]>>4)==4);
  for(int i=0;i<10;i++)tick(f);assert(sent==1);
  cfg.enabled=false;assert(gearShiftConfigSave(cfg));cfg.enabled=true;assert(gearShiftConfigSave(cfg));for(int i=0;i<10;i++)tick(f);assert(sent==1);
  barrierHeld=true;gearShiftInvalidateInputs();barrierHeld=false;for(int i=0;i<10;i++)tick(f);assert(sent==1);

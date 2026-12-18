@@ -2192,9 +2192,13 @@ static bool blinkerTxSetMode(uint8_t requested) {
 
 static uint32_t blinkLegacyWinkOwner=0;
 static bool requestBlinkerTx(uint8_t dir, uint8_t source,
-                             uint32_t eventToken, uint32_t now, bool wink=false) {
+                             uint32_t eventToken, uint32_t now, bool wink=false, uint32_t generation=0) {
   portENTER_CRITICAL(&blinkAMux);
   const uint8_t effective = blinkerTxMode;
+  if (generation && generation!=s3xyGeneration()) {
+    portEXIT_CRITICAL(&blinkAMux);
+    return false;
+  }
   const bool conflicting=wink && (activeTurn!=STALK_IDLE || blinkerTxRequestState.pendingDir!=0);
   const bool accepted = conflicting ? false : effective == BLINKER_TX_MODE_SINGLE_PURE
       ? blinkerTxArmPure(blinkerTxRequestState, dir, source, eventToken, now)
@@ -4825,7 +4829,7 @@ static void toggleAutoBlinkerEnabledFromButton() {
 // Blinker enable/NOA/ALC state. Stalkless vehicles retain their RX-following
 // 0x3C2 press/release cycle; stalk vehicles consume the request once on the
 // next idle stock 0x249 instead of generating a 20 ms timed burst.
-static bool requestTurnSignalPulseFromButton(uint8_t dir) {
+static bool requestTurnSignalPulseFromButton(uint8_t dir, uint32_t generation) {
   if (dir != 1 && dir != 2) return false;
   if (activeTurnSignalVariant == TURN_SIGNAL_UNSET) return false;
 
@@ -4833,6 +4837,7 @@ static bool requestTurnSignalPulseFromButton(uint8_t dir) {
   uint32_t eventToken;
 
   portENTER_CRITICAL(&blinkAMux);
+  if (generation!=s3xyGeneration()) {portEXIT_CRITICAL(&blinkAMux);return false;}
   // A direct user command supersedes an unfired planner-driven Auto Blinker
   // request, but does not change the persistent Auto Blinker enable setting.
   autoBlinkerClearPendingLocked();
@@ -4842,10 +4847,10 @@ static bool requestTurnSignalPulseFromButton(uint8_t dir) {
   eventToken = blinkerNextEventTokenLocked(s3xyBlinkerEventToken);
   portEXIT_CRITICAL(&blinkAMux);
   return requestBlinkerTx(dir, BLINKER_TX_SOURCE_S3XY_PURE,
-                          eventToken, now);
+                          eventToken, now,false,generation);
 }
 
-static bool requestApLaneChangeFromButton(uint8_t dir) {
+static bool requestApLaneChangeFromButton(uint8_t dir, uint32_t generation) {
   if (dir != 1 && dir != 2) return false;
   if (activeTurnSignalVariant != TURN_SIGNAL_STALK) return false;
 
@@ -4853,6 +4858,7 @@ static bool requestApLaneChangeFromButton(uint8_t dir) {
   uint32_t eventToken;
 
   portENTER_CRITICAL(&blinkAMux);
+  if (generation!=s3xyGeneration()) {portEXIT_CRITICAL(&blinkAMux);return false;}
   // A direct user command supersedes an unfired planner-driven Auto Blinker
   // request, but does not change the persistent Auto Blinker enable setting.
   autoBlinkerClearPendingLocked();
@@ -4862,7 +4868,7 @@ static bool requestApLaneChangeFromButton(uint8_t dir) {
   eventToken = blinkerNextEventTokenLocked(s3xyBlinkerEventToken);
   portEXIT_CRITICAL(&blinkAMux);
   return requestBlinkerTx(dir, BLINKER_TX_SOURCE_S3XY_AP_PURE,
-                          eventToken, now);
+                          eventToken, now,false,generation);
 }
 
 // Keep ordinary TLSSC transport admission under the enqueue barrier.

@@ -79,7 +79,7 @@
 #include "text_format_arduino.h"
 #include "json_writer_arduino.h"
 
-#define FW_VERSION "v3.48.1-Ultra-rc1"
+#define FW_VERSION "v3.48.1-Ultra-rc2"
 
 #include "continuous_ap_fsm_pure.h"
 #include "p4can_core_state.h"
@@ -99,6 +99,7 @@
 #include "ultra_wink_wiper.h"
 #include "ultra_away_park.h"
 #include "ultra_fast_boot.h"
+#include "ultra_storage_guard.h"
 #include "ultra_board_diag.h"
 #include "ultra_ambient_ble.h"
 #include "web_api.h"

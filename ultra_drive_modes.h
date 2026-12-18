@@ -62,6 +62,8 @@ static volatile uint8_t  uKdGear = 0;         // 1=P, 2=R, 3=N, 4=D
 static volatile uint16_t uKdSpeedKph = 0;
 static uint32_t uKdGearMs = 0, uKdSpeedMs = 0, uKdPedalMs = 0;
 static bool uKdStopped = false;
+static bool uKdMoving = false;
+static uint32_t uKdPrimaryGearMs=0;
 // Parking and traction mode writers share this lock. Never call the driver inside it.
 static bool ultraAwayParkBusyLocked();
 static bool ultraDriveInputsFreshLocked(uint32_t now) {
@@ -192,25 +194,14 @@ static bool ultraDriveSetModes(int slipStart, int offroad, int espOff, int boost
   return true;
 }
 
-// Compute effective drive mode currently applied to the vehicle:
-//   0 = 舒适 (Chill), 1 = 运动 (Sport/Standard), 2 = 狂暴 (Performance/Boost), 255 = 未知
+// A requested override and even a successful enqueue are not vehicle feedback.
+// Only display the fresh vehicle report. The settings API separately reports intent.
 static uint8_t ultraDriveEffectiveModeSnapshot(uint8_t &stockOut) {
   portENTER_CRITICAL(&ultraDrvMux);
-  const uint8_t stock = uStockDriveModeMs && (uint32_t)(millis()-uStockDriveModeMs)<=3000u ? uStockDriveMode:255;
-  const bool kdAct = uKdEnabled && uKdActive;
-  const bool kdBst = uKdUseBoost;
-  const bool bst = uBoostOn;
+  stockOut = uStockDriveModeMs && (uint32_t)(millis()-uStockDriveModeMs)<=3000u
+      ? uStockDriveMode : 255u;
   portEXIT_CRITICAL(&ultraDrvMux);
-
-  portENTER_CRITICAL(&stateMux);
-  const bool apOrSummon = gateAPActive || gateSummoning;
-  portEXIT_CRITICAL(&stateMux);
-
-  stockOut = stock;
-  if (!apOrSummon && (bst || kdAct)) {
-    return (bst || kdBst) ? PEDAL_MAP_RAW_PERFORMANCE : PEDAL_MAP_RAW_SPORT;
-  }
-  return stock;
+  return stockOut;
 }
 
 static void ultraDriveSend334(const uint8_t *tpl, uint8_t dlc, bool forceBoost, uint32_t epoch) {
@@ -287,7 +278,7 @@ static void ultraDriveObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     const uint16_t raw = (uint16_t)(((data[1] >> 4) & 0x0Fu) | ((uint16_t)data[2] << 4));
     if (raw >= 0xFFFu) {
       portENTER_CRITICAL(&ultraDrvMux);
-      uKdSpeedMs=0;uKdStopped=false;uKdActive=uKdHolding=false;uKdPreemptLeft=0;
+      uKdSpeedMs=0;uKdStopped=uKdMoving=false;uEspOffOn=false;uKdActive=uKdHolding=false;uKdPreemptLeft=0;
       portEXIT_CRITICAL(&ultraDrvMux);
       return;
     }
@@ -299,16 +290,29 @@ static void ultraDriveObserve(uint8_t bus, uint32_t id, uint8_t dlc,
       uKdSpeedKph = kph;
       uKdSpeedMs = ms;
       uKdStopped = raw == 500u;
+      // Absolute motion also covers reverse. Reject single-quantum standstill noise.
+      uKdMoving = raw <= 490u || raw >= 510u;
+      if (!uKdStopped) uEspOffOn=false;
       portEXIT_CRITICAL(&ultraDrvMux);
     }
     return;
   }
 
-  // 0x118 ID118DriveSystemStatus on P4_BODY / P4_CHASSIS
-  if ((bus == P4_BODY || bus == P4_CHASSIS) && id == 0x118u && dlc == 8u) {
-    const uint8_t gear = (uint8_t)((data[2] >> 5) & 0x07u);
-    if (gear<1u || gear>4u || data[4]==255u) {
+  // Match the profile gear route. BODY may also carry a copy. Do not let an
+  // older mirror overwrite the primary bus. A short frame cannot supply a pedal.
+  const uint8_t gearBus=activeProfileIsYl()?P4_PARTY:P4_CHASSIS;
+  if ((bus==P4_BODY || bus==gearBus) && id==0x118u && (dlc==7u || dlc==8u)) {
+    const uint8_t gear = (uint8_t)((data[2]>>5)&7u);
+    portENTER_CRITICAL(&ultraDrvMux);
+    const bool secondary = bus!=gearBus;
+    const bool ignore=(secondary && uKdPrimaryGearMs && (int32_t)(ms-uKdPrimaryGearMs)<=500) ||
+        (uKdGearMs && (int32_t)(ms-uKdGearMs)<0);
+    if (!ignore && !secondary) uKdPrimaryGearMs=ms;
+    portEXIT_CRITICAL(&ultraDrvMux);
+    if (ignore) return;
+    if (gear<1u || gear>4u || dlc<8u || data[4]==255u) {
       portENTER_CRITICAL(&ultraDrvMux);
+      if (gear!=1) uEspOffOn=false;
       uKdGear=gear>=1u && gear<=4u ? gear : 0u;
       uKdGearMs=uKdGear ? ms : 0u;
       uKdPedalMs=0; uKdPedalPct=0; uKdActive=uKdHolding=false; uKdPreemptLeft=0;
@@ -326,6 +330,7 @@ static void ultraDriveObserve(uint8_t bus, uint32_t id, uint8_t dlc,
 
     portENTER_CRITICAL(&ultraDrvMux);
     const UltraKdPresetSpec sp = ultraKdPresetSpec(uKdPreset);
+    if (gear!=1) uEspOffOn=false;
     uKdGear = gear; uKdGearMs=ms; uKdPedalMs=ms;
     uKdPedalPct = pct;
 
@@ -493,6 +498,7 @@ static void ultraDriveTick() {
   uint8_t dlc = 0;
   bool fire = false, forceBoost = false;
   portENTER_CRITICAL(&ultraDrvMux);
+  if (!ultraDriveInputsFreshLocked(now)) uEspOffOn=false;
   if (gateAPActive || gateSummoning || ultraAwayParkBusyLocked() ||
       !ultraDriveInputsFreshLocked(now) || !uKdPedalMs || (uint32_t)(now-uKdPedalMs)>500u) {
     uKdActive=uKdHolding=false;
@@ -518,8 +524,11 @@ static String ultraDriveStatsJson() {
   const bool kdOn = uKdEnabled, kdAct = uKdActive, kdHold = uKdHolding, kdBst = uKdUseBoost;
   const uint8_t preset = uKdPreset;
   const UltraKdPresetSpec sp = ultraKdPresetSpec(preset);
-  const uint8_t ped = uKdPedalPct, gear = uKdGear, trigKind = uKdLastTriggerKind;
-  const uint16_t kph = uKdSpeedKph;
+  const bool pedalOk=uKdPedalMs && uint32_t(now-uKdPedalMs)<=500u;
+  const bool speedOk=uKdSpeedMs && uint32_t(now-uKdSpeedMs)<=500u;
+  const uint8_t ped=pedalOk?uKdPedalPct:0, gear=uKdGearMs && uint32_t(now-uKdGearMs)<=500u?uKdGear:0;
+  const uint8_t trigKind=uKdLastTriggerKind;
+  const uint16_t kph=speedOk?uKdSpeedKph:0;
   const uint32_t trig = uKdTriggers;
   const bool brk = uKdBrakePressed && (uint32_t)(now - uKdBrakeMs) <= 500u;
   uint32_t holdRemMs = 0;
@@ -543,6 +552,8 @@ static String ultraDriveStatsJson() {
   String json;
   JsonWriterArduino jw(json);
   jw.boolean("ok", true);
+  jw.boolean("speedOk",speedOk);
+  jw.boolean("pedalOk",pedalOk);
   jw.boolean("kdEnabled", kdOn);
   jw.u32("kdPreset", preset);       // 0=柔和, 1=均衡, 2=激进
   jw.boolean("kdActive", kdAct);

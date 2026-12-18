@@ -29,6 +29,9 @@ static volatile uint32_t eapNrReplayFail = 0;
 static volatile uint32_t eapNrReplayBusy = 0;
 static volatile uint32_t eapNrReplaySkip = 0;
 static volatile uint32_t eapNrLastReplayMs = 0;
+static volatile uint32_t eapNrAttemptMs=0, eapNrConsumedRxMs=0;
+static volatile bool eapNrAwaitStock=false;
+static bool eapNrContinuousRx=false;
 static volatile int16_t  eapNrLastErr = 0;
 static volatile uint32_t eapNrArmedMs = 0;
 static volatile uint16_t eapNrBurst = 0;
@@ -140,7 +143,7 @@ static bool eapNrSetEnabled(bool on) {
       if (eapNrFrameValid && !eapNrPersisted) eapNrPersistFrame();
       eapNrArmedMs = 0;
       eapNrBurst = 0;
-      eapNrStockMs = 0;
+      eapNrAttemptMs=0;
       eapNrLastReplayMs = 0;
     }
   }
@@ -183,7 +186,15 @@ static void eapNrObserve331(uint8_t bus, uint32_t id, uint8_t dlc,
                             const uint8_t *data, uint32_t ms) {
   if (bus != P4_CHASSIS || id != 0x331u || dlc < 1 || dlc > 8 || !data) return;
   eapNrStockRx++;
-  eapNrStockMs = ms ? ms : 1u;
+  const uint32_t stamp=ms ? ms : 1u;
+  // Only renewed source evidence re-arms a lapsed session. Other traffic
+  // alone does not establish a restart or validate the cached payload.
+  if (eapNrAwaitStock || (eapNrStockMs && uint32_t(stamp-eapNrStockMs)>=EAP_NR_MCU_REBOOT_GAP_MS)) {
+    eapNrArmedMs=stamp;
+    eapNrBurst=0;
+  }
+  eapNrStockMs=stamp;
+  eapNrAwaitStock=false;
   uint8_t patched[8] = {};
   for (uint8_t i = 0; i < dlc; i++) patched[i] = data[i];
   portENTER_CRITICAL(&serviceSettingsMux);
@@ -198,60 +209,46 @@ static void eapNrObserve331(uint8_t bus, uint32_t id, uint8_t dlc,
     eapNrFrameLen = dlc;
     eapNrFrameValid = true;
     // Defer NVS flash write out of the Core 1 CAN RX hot path to prevent cache stalls.
-    if (persist) {
-      eapNrPersisted = false;
-      eapNrPersistPending = true;
-    }
+    eapNrPersisted=false;
+    eapNrPersistPending=persist;
   }
   portEXIT_CRITICAL(&serviceSettingsMux);
 }
 
-// High-priority continuous replay tick: called at the top of CAN-B service loop.
-//   - Boot-prime window (first 60 s after boot or mid-session MCU restart):
-//     20 Hz (50 ms) for first 5 s, then 10 Hz (100 ms) while vehicle is awake.
-//   - Active vehicle suppression (whenever stock 0x331 was observed within 2.5 s):
-//     20 Hz (50 ms) in P-gear, 10 Hz (100 ms) in D/R — eliminates 1 Hz flip-flop
-//     between stock 0x331 and patched byte0 that triggers P-gear MCU reboots.
-//   - Vehicle sleep safety (X170 constant power): stops TX cleanly once stock 0x331
-//     and CHASSIS CAN go silent, avoiding ACK-less BUS_OFF or vampire drain.
+// Preserve the initial cached window. After startup, traffic without a
+// recent stock frame is insufficient to extend an old session.
+static bool eapNrWindowActive(uint32_t now, uint32_t rx) {
+  if (activeProfileIsYl() || !rx || uint32_t(now-rx)>EAP_NR_PERIOD_MS ||
+      eapNrAwaitStock || canUsbPassive() || canTxAdministrativeHold) return false;
+  if (eapNrStockMs) return uint32_t(now-eapNrStockMs)<=EAP_NR_STOCK_FRESH_MS;
+  return !eapNrArmedMs || uint32_t(now-eapNrArmedMs)<EAP_NR_WINDOW_MS;
+}
+
 static void eapNrTick() {
   portENTER_CRITICAL(&serviceSettingsMux);
-  const bool active = chinaRestoreEnabled && eapNrEnabled;
+  const bool active=chinaRestoreEnabled && eapNrEnabled;
   portEXIT_CRITICAL(&serviceSettingsMux);
-  if (!active || activeProfileIsYl()) return;
-
-  const uint32_t now = (uint32_t)millis();
-  const uint32_t stockMs = eapNrStockMs;
-  const bool stockActive = (stockMs != 0u) &&
-      ((uint32_t)(now - stockMs) <= EAP_NR_STOCK_FRESH_MS);
-  const uint32_t chLast = p4CanLastRxMs[P4_CHASSIS];
-  const bool chassisAlive = (chLast != 0u) &&
-      ((uint32_t)(now - chLast) <= EAP_NR_STOCK_FRESH_MS);
-
-  // If CHASSIS bus is alive but stock 0x331 went silent for >= 6 s (e.g. MCU
-  // restarted mid-session while car stayed awake), re-arm boot burst window.
-  if (chassisAlive && !stockActive && stockMs != 0u &&
-      (uint32_t)(now - stockMs) >= EAP_NR_MCU_REBOOT_GAP_MS) {
-    eapNrArmedMs = now ? now : 1u;
-    eapNrStockMs = 0u;
-  }
-
-  const uint32_t elapsed = eapNrArmedMs ? (uint32_t)(now - eapNrArmedMs) : 0u;
-  const bool bootWindow = (eapNrArmedMs == 0u) || (elapsed < EAP_NR_WINDOW_MS);
-  const bool shouldTransmit = chassisAlive && (stockActive || bootWindow);
-  if (!shouldTransmit) return;
-
+  const uint32_t now=millis();
+  const uint32_t rx=p4CanLastRxMs[P4_CHASSIS];
+  if (!active || !eapNrWindowActive(now,rx)) return;
+  if (rx!=eapNrConsumedRxMs) {
+    eapNrContinuousRx=eapNrConsumedRxMs && uint32_t(rx-eapNrConsumedRxMs)<=EAP_NR_PERIOD_MS;
+    eapNrConsumedRxMs=rx;
+  } else if (!eapNrContinuousRx || uint32_t(now-rx)>=EAP_NR_PERIOD_MS) return;
+  const uint32_t elapsed=eapNrArmedMs ? uint32_t(now-eapNrArmedMs) : 0u;
   const bool parkedFast = gateParked;
   const uint32_t periodMs = (elapsed < EAP_NR_FAST_WINDOW_MS || parkedFast)
       ? EAP_NR_FAST_PERIOD_MS : EAP_NR_PERIOD_MS;
-  if (eapNrLastReplayMs && (uint32_t)(now - eapNrLastReplayMs) < periodMs) return;
+  if (eapNrAttemptMs && uint32_t(now-eapNrAttemptMs)<periodMs) return;
+  // Throttle failed attempts too, including lock contention and TX backpressure.
+  eapNrAttemptMs=now;
 
   if (!canTxBarrierMutex || xSemaphoreTake(canTxBarrierMutex, pdMS_TO_TICKS(2)) != pdTRUE) {
     eapNrReplayBusy++;   // another injector holds the barrier; yield, retry next tick
     return;
   }
   do {
-    if (canTxAdministrativeHold || canUsbPassive() || !chinaRestoreEnabled || !eapNrEnabled ||
+    if (!eapNrWindowActive(millis(),rx) || !chinaRestoreEnabled || !eapNrEnabled ||
         !p4CanOnline[P4_CHASSIS] || !p4CanHandles[P4_CHASSIS] ||
         canTxBarrierState.epoch == 0u) break;
     if (p4CanBusB() == P4_CHASSIS && !twaiNonSummonAdmissionOpen()) break;
@@ -268,7 +265,7 @@ static void eapNrTick() {
         const int64_t duration=esp_timer_get_time()-eapNrStartUs;
         if (duration>0 && duration<=UINT32_MAX) {
           uBootPrimeUs=(uint32_t)duration;
-          uBootPrimeRecorded=true;
+          __atomic_store_n(&uBootPrimeRecorded,true,__ATOMIC_RELEASE);
         }
         eapNrBootPrimeOk=true;
       }
@@ -292,11 +289,7 @@ static void eapNrStatsAppend(String &json) {
   const uint32_t now = (uint32_t)millis();
   const bool stockFresh = eapNrStockMs != 0 &&
       (uint32_t)(now - eapNrStockMs) <= EAP_NR_STOCK_FRESH_MS;
-  const uint32_t elapsed = eapNrArmedMs ? (uint32_t)(now - eapNrArmedMs) : 0u;
-  const bool bootWindow = (eapNrArmedMs == 0u) || (elapsed < EAP_NR_WINDOW_MS);
-  const uint32_t chLast = p4CanLastRxMs[P4_CHASSIS];
-  const bool chassisAlive = (chLast != 0u) && ((uint32_t)(now - chLast) <= EAP_NR_STOCK_FRESH_MS);
-  const bool windowActive = !activeProfileIsYl() && chassisAlive && (stockFresh || bootWindow);
+  const bool windowActive=eapNrWindowActive(now,p4CanLastRxMs[P4_CHASSIS]);
 
   const char *state = "off";
   if (!on) state = "off";

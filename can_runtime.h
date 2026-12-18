@@ -116,6 +116,12 @@ static void invalidateCanTxStateInternal(uint8_t invalidatedBusMask) {
   preheatRuntimeResetUnderTxBarrier();
   summonHeartbeatOverrideResetUnderTxBarrier();
 
+  // Invalidate queued and already-dequeued button tokens before clearing
+  // blink state. The final publisher compares the token inside blinkAMux.
+  portENTER_CRITICAL(&s3xyMux);
+  s3xyClearPendingActionsLocked(S3XY_PENDING_CAN_RECOVERY);
+  portEXIT_CRITICAL(&s3xyMux);
+
   // These transient feature requests are inexpensive to restart and are cleared
   // at either controller recovery so they cannot cross a changed CAN epoch.
   portENTER_CRITICAL(&blinkAMux);
@@ -145,9 +151,7 @@ static void invalidateCanTxStateInternal(uint8_t invalidatedBusMask) {
   ulcSnoozeExpireMs = 0;
   portEXIT_CRITICAL(&ulcSnoozeMux);
 
-  portENTER_CRITICAL(&s3xyMux);
-  s3xyClearPendingActionsLocked(S3XY_PENDING_CAN_RECOVERY);
-  portEXIT_CRITICAL(&s3xyMux);
+
 
   portENTER_CRITICAL(&pedalMapMux);
   pedalMapStockValid = false;

@@ -67,25 +67,33 @@ struct UltraAmbScanItem {
 
 static portMUX_TYPE uAmbMux = portMUX_INITIALIZER_UNLOCKED;
 
-// Persisted user configuration (NVS namespace "ultra")
-static bool     uAmbEnabled   = false;
-static bool     uAmbPower     = true;
-static uint8_t  uAmbProtoCfg  = UAMB_PROTO_AUTO;
-static uint8_t  uAmbMode      = 0u;    // 0=Solid RGB, 1=Dynamic Effect
-static uint8_t  uAmbR         = 0x0Eu; // Default Tesla Ice Blue #0EA5E9
-static uint8_t  uAmbG         = 0xA5u;
-static uint8_t  uAmbB         = 0xE9u;
-static uint8_t  uAmbBri       = 70u;   // 0..100
-static uint8_t  uAmbEffect    = 0x89u; // 0x88..0x8D (auto-mapped for DMX)
-static uint8_t  uAmbSpeed     = 50u;   // 0..100
-static bool     uAmbSyncAp    = true;  // AP / NOA color sync
-static bool     uAmbSyncKd    = true;  // Kickdown / hard accel / regen sync
-static bool     uAmbSyncTurn  = true;  // Turn signal / wink flash sync
-static bool     uAmbSyncGear  = true;  // P welcome / R alert / D theme sync
-static bool     uAmbSyncSleep = true;  // Auto-off when CAN silent > 30 s
-static char     uAmbMac[20]   = "";    // Bound MAC (empty = auto-discover)
-static char     uAmbName[32]  = "";
-static uint8_t  uAmbAddrType  = 0u;    // 0=PUBLIC, 1=RANDOM
+#include "ultra_ambient_config.h"
+static UltraAmbientConfig uAmbConfig{};
+static bool uAmbStorageFault=false;
+
+static bool ultraAmbWriteConfig(const UltraAmbientConfig &next) {
+  Preferences p;
+  if (!p.begin(ULTRA_AMB_NVS_NS,false)) return false;
+  const bool saved=ultraAmbientCommit(p,next);
+  p.end();
+  return saved;
+}
+
+// Settings-only reset preserves the light identity. If still on legacy keys,
+// the existing feature-key reset handles migration without touching binding.
+static bool resetAmbientFeatureConfig() {
+  UltraStorageGuard guard;
+  if (!guard) return false;
+  CheckedPreferences p;
+  if (!p.begin(ULTRA_AMB_NVS_NS,true)) return false;
+  const bool stored=p.isKey("ambCfg1");
+  if (!p.ok()) return false;
+  if (!stored) return true;
+  UltraAmbientConfig previous{};
+  if (p.getBytes("ambCfg1",&previous,sizeof(previous))!=sizeof(previous) || !previous.valid()) return false;
+  p.end();
+  return ultraAmbWriteConfig(previous.resetFeatures());
+}
 
 // Runtime state
 static volatile bool     uAmbReleased         = false;
@@ -197,6 +205,17 @@ static const char *ultraAmbProtoNameZh(uint8_t p) {
 }
 
 static void ultraAmbientLoad() {
+  CheckedPreferences record;
+  if (!record.begin(ULTRA_AMB_NVS_NS,true)) {uAmbStorageFault=true;return;}
+  if (record.isKey("ambCfg1")) {
+    UltraAmbientConfig saved{};
+    const bool valid=record.getBytes("ambCfg1",&saved,sizeof(saved))==sizeof(saved) && saved.valid();
+    if (valid) uAmbConfig=saved;
+    uAmbStorageFault=!valid;
+    return;
+  }
+  if (!record.ok()) {uAmbStorageFault=true;return;}
+  record.end();
   Preferences p;
   if (!p.begin(ULTRA_AMB_NVS_NS, true)) return;
   const bool     en    = p.getBool("ambEn", false);
@@ -224,79 +243,27 @@ static void ultraAmbientLoad() {
   if (spd > 100u) spd = 100u;
 
   portENTER_CRITICAL(&uAmbMux);
-  uAmbEnabled   = en;
-  uAmbPower     = pwr;
-  uAmbProtoCfg  = proto;
-  uAmbMode      = mode;
-  uAmbR         = (uint8_t)((rgb >> 16) & 0xFFu);
-  uAmbG         = (uint8_t)((rgb >> 8)  & 0xFFu);
-  uAmbB         = (uint8_t)(rgb & 0xFFu);
-  uAmbBri       = bri;
-  uAmbEffect    = eff;
-  uAmbSpeed     = spd;
-  uAmbSyncAp    = sAp;
-  uAmbSyncKd    = sKd;
-  uAmbSyncTurn  = sTrn;
-  uAmbSyncGear  = sGr;
-  uAmbSyncSleep = sSlp;
-  uAmbAddrType  = atyp ? 1u : 0u;
-  strncpy(uAmbMac, mac.c_str(), sizeof(uAmbMac) - 1);
-  uAmbMac[sizeof(uAmbMac) - 1] = '\0';
-  strncpy(uAmbName, nam.c_str(), sizeof(uAmbName) - 1);
-  uAmbName[sizeof(uAmbName) - 1] = '\0';
+  uAmbConfig.enabled   = en;
+  uAmbConfig.power     = pwr;
+  uAmbConfig.protoCfg  = proto;
+  uAmbConfig.mode      = mode;
+  uAmbConfig.r         = (uint8_t)((rgb >> 16) & 0xFFu);
+  uAmbConfig.g         = (uint8_t)((rgb >> 8)  & 0xFFu);
+  uAmbConfig.b         = (uint8_t)(rgb & 0xFFu);
+  uAmbConfig.bri       = bri;
+  uAmbConfig.effect    = eff;
+  uAmbConfig.speed     = spd;
+  uAmbConfig.syncAp    = sAp;
+  uAmbConfig.syncKd    = sKd;
+  uAmbConfig.syncTurn  = sTrn;
+  uAmbConfig.syncGear  = sGr;
+  uAmbConfig.syncSleep = sSlp;
+  uAmbConfig.addrType  = atyp ? 1u : 0u;
+  strncpy(uAmbConfig.mac, mac.c_str(), sizeof(uAmbConfig.mac) - 1);
+  uAmbConfig.mac[sizeof(uAmbConfig.mac) - 1] = '\0';
+  strncpy(uAmbConfig.name, nam.c_str(), sizeof(uAmbConfig.name) - 1);
+  uAmbConfig.name[sizeof(uAmbConfig.name) - 1] = '\0';
   portEXIT_CRITICAL(&uAmbMux);
-}
-
-static bool ultraAmbientSaveConfig() {
-  if(canMaintenanceActive()) return false;
-  bool en, pwr, sAp, sKd, sTrn, sGr, sSlp;
-  uint8_t proto, mode, r, g, b, bri, eff, spd, atyp;
-  char mac[20], nam[32];
-  portENTER_CRITICAL(&uAmbMux);
-  en    = uAmbEnabled;
-  pwr   = uAmbPower;
-  proto = uAmbProtoCfg;
-  mode  = uAmbMode;
-  r     = uAmbR; g = uAmbG; b = uAmbB;
-  bri   = uAmbBri;
-  eff   = uAmbEffect;
-  spd   = uAmbSpeed;
-  sAp   = uAmbSyncAp;
-  sKd   = uAmbSyncKd;
-  sTrn  = uAmbSyncTurn;
-  sGr   = uAmbSyncGear;
-  sSlp  = uAmbSyncSleep;
-  atyp  = uAmbAddrType;
-  strncpy(mac, uAmbMac, sizeof(mac)); mac[sizeof(mac) - 1] = '\0';
-  strncpy(nam, uAmbName, sizeof(nam)); nam[sizeof(nam) - 1] = '\0';
-  portEXIT_CRITICAL(&uAmbMux);
-
-  Preferences p;
-  if (!p.begin(ULTRA_AMB_NVS_NS, false)) return false;
-  const uint32_t rgb = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
-  bool ok=true;
-  ok=(p.putBool("ambEn", en)==1) && ok;
-  ok=(p.putBool("ambPwr", pwr)==1) && ok;
-  ok=(p.putUChar("ambProto", proto)==1) && ok;
-  ok=(p.putUChar("ambMode", mode)==1) && ok;
-  ok=(p.putUInt("ambRgb", rgb)==4) && ok;
-  ok=(p.putUChar("ambBri", bri)==1) && ok;
-  ok=(p.putUChar("ambEff", eff)==1) && ok;
-  ok=(p.putUChar("ambSpd", spd)==1) && ok;
-  ok=(p.putBool("ambLkAp", sAp)==1) && ok;
-  ok=(p.putBool("ambLkKd", sKd)==1) && ok;
-  ok=(p.putBool("ambLkTrn", sTrn)==1) && ok;
-  ok=(p.putBool("ambLkGr", sGr)==1) && ok;
-  ok=(p.putBool("ambLkSlp", sSlp)==1) && ok;
-  ok=(p.putUChar("ambATyp", atyp)==1) && ok;
-  const auto writeText=[&](const char *key,const char *value){
-    if (!*value) return !p.isKey(key) || p.remove(key);
-    return p.putString(key,value)==strlen(value);
-  };
-  ok=writeText("ambMac",mac) && ok;
-  ok=writeText("ambName",nam) && ok;
-  p.end();
-  return ok;
 }
 
 static bool ultraAmbSend9(const uint8_t pkt[9]) {
@@ -446,6 +413,8 @@ static void ultraAmbBeforeHostStop() {
   __atomic_store_n(&uAmbForceSync,true,__ATOMIC_RELEASE);
 }
 
+static bool ultraAmbLinkUp() { return uAmbClient && uAmbClient->isConnected(); }
+
 static bool ultraAmbEnsureBleStack() {
   if (!p4NetworkAllowsBle()) {
     uAmbConnState = UAMB_WAIT_NET;
@@ -547,17 +516,27 @@ static bool ultraAmbRunScan(bool autoBindFirst) {
   portENTER_CRITICAL(&uAmbMux);
   uAmbScanCount = cnt;
   memcpy(uAmbScanList, uAmbScanScratch, sizeof(uAmbScanList));
-  if (autoBindFirst && bestIdx >= 0 && uAmbMac[0] == '\0') {
-    strncpy(uAmbMac, uAmbScanScratch[bestIdx].mac, sizeof(uAmbMac) - 1);
-    uAmbMac[sizeof(uAmbMac) - 1] = '\0';
-    strncpy(uAmbName, uAmbScanScratch[bestIdx].name, sizeof(uAmbName) - 1);
-    uAmbName[sizeof(uAmbName) - 1] = '\0';
-    uAmbAddrType = uAmbScanScratch[bestIdx].addrType ? 1u : 0u;
-  }
   portEXIT_CRITICAL(&uAmbMux);
 
-  if (autoBindFirst && bestIdx >= 0) {
-    if (!ultraAmbientSaveConfig()) ultraAmbSetErr("绑定仅本次有效，配置保存失败");
+  if (autoBindFirst && bestIdx>=0) {
+    UltraStorageGuard guard;
+    if (!guard || canMaintenanceActive()) return false;
+    portENTER_CRITICAL(&uAmbMux);
+    UltraAmbientConfig candidate=uAmbConfig;
+    const bool bind=candidate.enabled && !uAmbReleased && candidate.mac[0]==0;
+    portEXIT_CRITICAL(&uAmbMux);
+    if (bind) {
+      const auto &item=uAmbScanScratch[bestIdx];
+      snprintf(candidate.mac,sizeof(candidate.mac),"%s",item.mac);
+      snprintf(candidate.name,sizeof(candidate.name),"%s",item.name);
+      candidate.addrType=item.addrType?1u:0u;
+      const bool saved=ultraAmbWriteConfig(candidate);
+      portENTER_CRITICAL(&uAmbMux);
+      uAmbStorageFault=!saved;
+      if (saved) uAmbConfig=candidate;
+      portEXIT_CRITICAL(&uAmbMux);
+      if (!saved) return false;
+    }
   }
   return cnt > 0;
 }
@@ -568,10 +547,10 @@ static bool ultraAmbConnectBound() {
   char mac[20] = {}, nam[32] = {};
   uint8_t addrType = 0, protoCfg = UAMB_PROTO_AUTO;
   portENTER_CRITICAL(&uAmbMux);
-  strncpy(mac, uAmbMac, sizeof(mac) - 1);
-  strncpy(nam, uAmbName, sizeof(nam) - 1);
-  addrType = uAmbAddrType;
-  protoCfg = uAmbProtoCfg;
+  strncpy(mac, uAmbConfig.mac, sizeof(mac) - 1);
+  strncpy(nam, uAmbConfig.name, sizeof(nam) - 1);
+  addrType = uAmbConfig.addrType;
+  protoCfg = uAmbConfig.protoCfg;
   portEXIT_CRITICAL(&uAmbMux);
 
   if (!mac[0]) {
@@ -581,10 +560,10 @@ static bool ultraAmbConnectBound() {
       return false;
     }
     portENTER_CRITICAL(&uAmbMux);
-    strncpy(mac, uAmbMac, sizeof(mac) - 1);
-    strncpy(nam, uAmbName, sizeof(nam) - 1);
-    addrType = uAmbAddrType;
-    protoCfg = uAmbProtoCfg;
+    strncpy(mac, uAmbConfig.mac, sizeof(mac) - 1);
+    strncpy(nam, uAmbConfig.name, sizeof(nam) - 1);
+    addrType = uAmbConfig.addrType;
+    protoCfg = uAmbConfig.protoCfg;
     portEXIT_CRITICAL(&uAmbMux);
     if (!mac[0]) {
       ultraAmbSetErr("附近未发现 LED/DMX/FFE0 氛围灯，请点击扫描手动选择");
@@ -597,8 +576,7 @@ static bool ultraAmbConnectBound() {
   ultraAmbSetErr("");
 
   if (!uAmbClient) {
-    uAmbClient = BLEDevice::createClient();
-    s3xyLastCreatedClient=uAmbClient;
+    uAmbClient = p4CreateSharedClient();
     if (!uAmbClient) {
       ultraAmbSetErr("创建 BLE 客户端失败");
       uAmbConnState = UAMB_ERROR;
@@ -680,20 +658,20 @@ static UltraAmbDesired ultraAmbComputeDesired(uint32_t now) {
   char nam[32] = {};
 
   portENTER_CRITICAL(&uAmbMux);
-  pwr        = uAmbPower;
-  protoCfg   = uAmbProtoCfg;
-  baseMode   = uAmbMode;
-  baseR      = uAmbR; baseG = uAmbG; baseB = uAmbB;
-  baseBri    = uAmbBri;
-  baseEff    = uAmbEffect;
-  baseSpd    = uAmbSpeed;
-  sAp        = uAmbSyncAp;
-  sKd        = uAmbSyncKd;
-  sTrn       = uAmbSyncTurn;
-  sGr        = uAmbSyncGear;
-  sSlp       = uAmbSyncSleep;
+  pwr        = uAmbConfig.power;
+  protoCfg   = uAmbConfig.protoCfg;
+  baseMode   = uAmbConfig.mode;
+  baseR      = uAmbConfig.r; baseG = uAmbConfig.g; baseB = uAmbConfig.b;
+  baseBri    = uAmbConfig.bri;
+  baseEff    = uAmbConfig.effect;
+  baseSpd    = uAmbConfig.speed;
+  sAp        = uAmbConfig.syncAp;
+  sKd        = uAmbConfig.syncKd;
+  sTrn       = uAmbConfig.syncTurn;
+  sGr        = uAmbConfig.syncGear;
+  sSlp       = uAmbConfig.syncSleep;
   previewEnd = uAmbManualPreviewEnd;
-  strncpy(nam, uAmbName, sizeof(nam) - 1);
+  strncpy(nam, uAmbConfig.name, sizeof(nam) - 1);
   portEXIT_CRITICAL(&uAmbMux);
 
   d.on     = pwr;
@@ -873,6 +851,22 @@ static void ultraAmbientTask(void *) {
   for (;;) {
     const uint32_t now = (uint32_t)millis();
 
+    // No scanner or shared lifecycle operations on an established GATT link.
+    // This task is the only writer of uAmbOwnsHost (under the lease).
+    if (uAmbOwnsHost && !uAmbScanRequested && !uAmbBleDropped &&
+        uAmbConnState==UAMB_READY && uAmbWriteChar && ultraAmbLinkUp()) {
+      portENTER_CRITICAL(&uAmbMux);
+      const bool streaming=uAmbConfig.enabled && !uAmbReleased;
+      portEXIT_CRITICAL(&uAmbMux);
+      if (streaming) {
+        if ((uint32_t)(now-lastPushMs)>=120u || __atomic_load_n(&uAmbForceSync,__ATOMIC_ACQUIRE)) {
+          lastPushMs=now;
+          ultraAmbPushIfChanged(ultraAmbComputeDesired(now));
+        }
+        vTaskDelay(pdMS_TO_TICKS(60));
+        continue;
+      }
+    }
     P4BleLease lease;
     if (!lease || p4BleHostDrainIsPending() || s3xyRuntimeStopIsPending()) {
       lease.release(); vTaskDelay(pdMS_TO_TICKS(30)); continue;
@@ -887,7 +881,7 @@ static void ultraAmbientTask(void *) {
     }
 
     portENTER_CRITICAL(&uAmbMux);
-    const bool enabled  = uAmbEnabled;
+    const bool enabled  = uAmbConfig.enabled;
     const bool released = uAmbReleased;
     portEXIT_CRITICAL(&uAmbMux);
 
@@ -895,6 +889,7 @@ static void ultraAmbientTask(void *) {
       if (uAmbClient && uAmbClient->isConnected()) {
         ultraAmbDisconnect();
       }
+      uAmbOwnsHost=false;
       uAmbConnState = released ? UAMB_RELEASED : UAMB_OFF;
       portENTER_CRITICAL(&uAmbMux);
       strncpy(uAmbActiveScene, released ? "已释放蓝牙（可供小程序连接）" : "未启用", sizeof(uAmbActiveScene) - 1);
@@ -904,6 +899,7 @@ static void ultraAmbientTask(void *) {
       continue;
     }
 
+    uAmbOwnsHost=true;
     if (uAmbBleDropped || (uAmbClient && !uAmbClient->isConnected() && uAmbConnState == UAMB_READY)) {
       ultraAmbDisconnect();
       uAmbConnState = UAMB_ERROR;
@@ -912,6 +908,13 @@ static void ultraAmbientTask(void *) {
     }
 
     if (!uAmbClient || !uAmbClient->isConnected() || !uAmbWriteChar) {
+      if (!p4BleHasCapacity(uAmbClient)) {
+        uAmbConnState=UAMB_WAIT_NET;
+        ultraAmbSetErr("等待空闲 BLE 连接");
+        lease.release();
+        vTaskDelay(pdMS_TO_TICKS(500));
+        continue;
+      }
       if ((int32_t)(now - nextRetryMs) >= 0) {
         if (ultraAmbConnectBound()) {
           retryBackoffMs = 3000u;
@@ -924,12 +927,6 @@ static void ultraAmbientTask(void *) {
       lease.release();
       vTaskDelay(pdMS_TO_TICKS(200));
       continue;
-    }
-
-    if ((uint32_t)(now - lastPushMs) >= 120u || __atomic_load_n(&uAmbForceSync,__ATOMIC_ACQUIRE)) {
-      lastPushMs = now;
-      const UltraAmbDesired desired = ultraAmbComputeDesired(now);
-      ultraAmbPushIfChanged(desired);
     }
 
     lease.release();
@@ -965,27 +962,28 @@ static String ultraAmbientStatsJson() {
   UltraAmbScanItem list[ULTRA_AMB_SCAN_MAX];
 
   portENTER_CRITICAL(&uAmbMux);
-  en       = uAmbEnabled;
-  pwr      = uAmbPower;
+  const bool storageFault=uAmbStorageFault;
+  en       = uAmbConfig.enabled;
+  pwr      = uAmbConfig.power;
   rel      = uAmbReleased;
-  protoCfg = uAmbProtoCfg;
-  mode     = uAmbMode;
-  r        = uAmbR; g = uAmbG; b = uAmbB;
-  bri      = uAmbBri;
-  eff      = uAmbEffect;
-  spd      = uAmbSpeed;
-  sAp      = uAmbSyncAp;
-  sKd      = uAmbSyncKd;
-  sTrn     = uAmbSyncTurn;
-  sGr      = uAmbSyncGear;
-  sSlp     = uAmbSyncSleep;
-  atyp     = uAmbAddrType;
+  protoCfg = uAmbConfig.protoCfg;
+  mode     = uAmbConfig.mode;
+  r        = uAmbConfig.r; g = uAmbConfig.g; b = uAmbConfig.b;
+  bri      = uAmbConfig.bri;
+  eff      = uAmbConfig.effect;
+  spd      = uAmbConfig.speed;
+  sAp      = uAmbConfig.syncAp;
+  sKd      = uAmbConfig.syncKd;
+  sTrn     = uAmbConfig.syncTurn;
+  sGr      = uAmbConfig.syncGear;
+  sSlp     = uAmbConfig.syncSleep;
+  atyp     = uAmbConfig.addrType;
   st       = uAmbConnState;
   rssi     = uAmbRssi;
   liveR    = uAmbLiveR; liveG = uAmbLiveG; liveB = uAmbLiveB;
   liveBri  = uAmbLiveBri; liveMode = uAmbLiveMode;
-  strncpy(mac, uAmbMac, sizeof(mac)); mac[sizeof(mac) - 1] = '\0';
-  strncpy(nam, uAmbName, sizeof(nam)); nam[sizeof(nam) - 1] = '\0';
+  strncpy(mac, uAmbConfig.mac, sizeof(mac)); mac[sizeof(mac) - 1] = '\0';
+  strncpy(nam, uAmbConfig.name, sizeof(nam)); nam[sizeof(nam) - 1] = '\0';
   strncpy(err, uAmbLastErr, sizeof(err)); err[sizeof(err) - 1] = '\0';
   strncpy(scene, uAmbActiveScene, sizeof(scene)); scene[sizeof(scene) - 1] = '\0';
   scanCnt  = uAmbScanCount;
@@ -1006,6 +1004,7 @@ static String ultraAmbientStatsJson() {
   jw.boolean("power", pwr);
   jw.boolean("released", rel);
   jw.boolean("connected", st == UAMB_READY);
+  jw.boolean("saveFailed",storageFault);
   jw.boolean("synced", st==UAMB_READY && __atomic_load_n(&uAmbPushedValid,__ATOMIC_ACQUIRE));
   jw.u32("stateCode", st);
   jw.string("state", ultraAmbStateZh(st));

@@ -45,7 +45,11 @@ int main(){
  reset();testWipe=true;body();lightingService();
  assert(sent.size()==1 && sent[0].can_id==0x3e9 && (sent[0].data[0]>>4)==0 && wipeSent==1);
  now+=25;lightingService();assert(sent.size()==1);
- testWipe=false;
+ reset();assert(lightingSettingsSave(false,1));body();pedal(true,false);lightingService();
+ now+=160;fresh();pedal(true,false);lightingService();
+ assert(sent.size()==2 && (sent.back().data[0]>>4)==0 && (sent.back().data[2]&0x40));
+ testWipe=false;now+=20;fresh();body();lightingService();
+ assert((sent.back().data[0]>>4)==15);
  // Permission alone never forces a beam. Body bus only; push toggles inside AP.
  reset();assert(lightingSettingsSave(true,0));body();stalk(0);lightingService();assert(sent.empty());
  stalk(2,0,1);lightingService();assert(!lightingState.run.running&&sent.empty());

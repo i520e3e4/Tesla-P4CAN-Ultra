@@ -1439,7 +1439,7 @@ const ULTRA_MODE_NAMES={0:'舒适',1:'运动',2:'狂暴'};
 const ULTRA_PRESET_HINTS=['柔和：深踩 82% 触发 · 松脚保持 2 秒 · 15 km/h 起 · 稳重防误触','均衡：深踩 72% 或急踩即触发 · 松脚保持 3 秒 · 10 km/h 起 · 推荐','激进：踩 60% 或轻急踩即触发 · 松脚保持 5 秒 · 5 km/h 起 · 性能跟脚'];
 const ULTRA_PRESET_NAMES=['柔和','均衡','激进'];
 const ULTRA_GEAR_NAMES={1:'P 挡',2:'R 挡',3:'N 挡',4:'D 挡'};
-async function fetchUltraDrive(){try{const s=await jget('/api/ultra/drive/stats');$('uKdToggle').checked=!!s.kdEnabled;$('uKdBoost').checked=!!s.kdUseBoost;const pIdx=Number(s.kdPreset??1);if(document.activeElement!==$('uKdPreset'))$('uKdPreset').value=String(pIdx);if($('uKdPresetHint'))$('uKdPresetHint').textContent=ULTRA_PRESET_HINTS[pIdx]||ULTRA_PRESET_HINTS[1];const aName=ULTRA_MODE_NAMES[s.activeMode]||'等待 0x334',stName=ULTRA_MODE_NAMES[s.stockMode]||'未知';const dm=$('uKdDriveMode');if(dm){const tag=s.boost?'覆写中':s.kdActive?('地板电接管 · 原车'+stName):s.activeMode<=2?'原车':'';dm.textContent=tag?(aName+'（'+tag+'）'):aName;dm.style.color=s.activeMode===2?'#ef4444':s.activeMode===1?'#f59e0b':s.activeMode===0?'#10b981':'var(--muted)';}let st='已关闭';if(s.kdEnabled){if(s.kdActive)st=s.kdHolding?('松油门保持中 ('+(Math.max(0.1,(s.kdHoldRemMs||0)/1000)).toFixed(1)+'s)'):('已触发 · '+(s.kdUseBoost?'狂暴':'运动')+'输出中');else if(s.apActive)st='暂停（AP 托管中）';else if(s.brakePressed)st='暂停（刹车介入）';else if(s.gear&&s.gear!==4)st='暂停（'+(ULTRA_GEAR_NAMES[s.gear]||'非 D 挡')+'）';else st='待机中 · '+(ULTRA_PRESET_NAMES[pIdx]||'均衡')+'模式';}$('uKdState').textContent=st;$('uKdLive').textContent=(ULTRA_GEAR_NAMES[s.gear]||'—')+' · 油门 '+s.pedalPct+'% · '+(s.speedKph||0)+' km/h';$('uKdTrig').textContent=s.kdTriggers+' 次';const ULTRA_TC_NAMES={0:'正常 (Standard)',1:'脱困 (Slip Start)',2:'Dev1',3:'Dev2',4:'滚筒 (Rolls)',5:'测功机 · 漂移 (Dyno)',6:'越野辅助 (Off-Road)'};
+async function fetchUltraDrive(){try{const s=await jget('/api/ultra/drive/stats');$('uKdToggle').checked=!!s.kdEnabled;$('uKdBoost').checked=!!s.kdUseBoost;const pIdx=Number(s.kdPreset??1);if(document.activeElement!==$('uKdPreset'))$('uKdPreset').value=String(pIdx);if($('uKdPresetHint'))$('uKdPresetHint').textContent=ULTRA_PRESET_HINTS[pIdx]||ULTRA_PRESET_HINTS[1];const aName=ULTRA_MODE_NAMES[s.activeMode]||'等待 0x334',stName=ULTRA_MODE_NAMES[s.stockMode]||'未知';const dm=$('uKdDriveMode');if(dm){const tag=s.boost?'已请求狂暴，显示车辆反馈':s.kdActive?'地板电已请求，显示车辆反馈':s.activeMode<=2?'车辆反馈':'';dm.textContent=tag?(aName+'（'+tag+'）'):aName;dm.style.color=s.activeMode===2?'#ef4444':s.activeMode===1?'#f59e0b':s.activeMode===0?'#10b981':'var(--muted)';}let st='已关闭';if(s.kdEnabled){if(s.kdActive)st=s.kdHolding?('松油门保持中 ('+(Math.max(0.1,(s.kdHoldRemMs||0)/1000)).toFixed(1)+'s)'):('已触发 · '+(s.kdUseBoost?'狂暴':'运动')+'请求');else if(s.apActive)st='暂停（AP 托管中）';else if(s.brakePressed)st='暂停（刹车介入）';else if(s.gear&&s.gear!==4)st='暂停（'+(ULTRA_GEAR_NAMES[s.gear]||'非 D 挡')+'）';else st='待机中 · '+(ULTRA_PRESET_NAMES[pIdx]||'均衡')+'模式';}$('uKdState').textContent=st;$('uKdLive').textContent=(ULTRA_GEAR_NAMES[s.gear]||'—')+' · 油门 '+(s.pedalOk===false?'—':s.pedalPct+'%')+' · '+(s.speedOk===false?'—':s.speedKph+' km/h');$('uKdTrig').textContent=s.kdTriggers+' 次';const ULTRA_TC_NAMES={0:'正常 (Standard)',1:'脱困 (Slip Start)',2:'Dev1',3:'Dev2',4:'滚筒 (Rolls)',5:'测功机 · 漂移 (Dyno)',6:'越野辅助 (Off-Road)'};
 if($('uSlipToggle'))$('uSlipToggle').checked=!!s.slipStart;
 $('uOffroadToggle').checked=!!s.offroad;$('uEspOffToggle').checked=!!s.espOff;$('uBoostToggle').checked=!!s.boost;if($('uDiTcMode'))$('uDiTcMode').textContent=ULTRA_TC_NAMES[s.diTcMode]||'等待 0x2B6';$('uDrvTx').textContent=(s.tx293||0)+' 帧 · '+s.txOk+' / '+s.txFail;$('uDrvStatus').textContent='已就绪';}catch(e){$('uDrvStatus').textContent='控制器不可用';}}
 async function postUltraDrive(q){try{await featurePostJson('/api/ultra/drive/update?'+q);$('uDrvStatus').textContent='已保存';fetchUltraDrive();}catch(e){$('uDrvStatus').textContent='保存失败';}}
@@ -1565,7 +1565,7 @@ async function fetchUltraDrag(){
   try{
     const s=await jget('/api/ultra/drag/stats');
     const stMap={idle:'请先停稳归零',ready:'静止待命 · 踩油门自动起表',running:'测速计时中！',done:'本次已完成'};
-    $('uDragBadge').textContent=stMap[s.state]||s.state;
+    $('uDragBadge').textContent=s.speedOk===false?'等待车速信号':(stMap[s.state]||s.state);
     $('uDragBadge').style.background=s.state==='running'?'rgba(239,68,68,.18)':s.state==='ready'?'rgba(16,185,129,.16)':'rgba(14,165,233,.15)';
     $('uDragBadge').style.color=s.state==='running'?'#ef4444':s.state==='ready'?'#10b981':'#0ea5e9';
     $('uDrag0100').textContent=fmtSec(s.t0100Ms);$('uDragPb0100').textContent='历史最佳 '+fmtSec(s.pb0100Ms);
@@ -1574,7 +1574,7 @@ async function fetchUltraDrag(){
     const kw=(s.peakKwX10||0)/10,hp=Math.round(kw*1.341),pbKw=(s.pbPeakKwX10||0)/10;
     $('uDragPeak').textContent=kw>0?(kw.toFixed(1)+' kW'):'—';
     $('uDragPbPeak').textContent=pbKw>0?('峰值 '+pbKw.toFixed(1)+' kW ('+Math.round(pbKw*1.341)+' 匹)'):'历史峰值 —';
-    $('uDragLiveSpd').textContent='实时 '+((s.speedKphX10||0)/10).toFixed(1)+' km/h'+(kw>0?(' · '+hp+' 匹'):'');
+    $('uDragLiveSpd').textContent=s.speedOk===false?'车速 —':'实时 '+((s.speedKphX10||0)/10).toFixed(1)+' km/h'+(kw>0?(' · '+hp+' 匹'):'');
     const pts=s.curve||[];
     if(pts.length>=2){
       const maxT=Math.max(4000,pts[pts.length-1][0]);
@@ -1728,7 +1728,7 @@ function renderUltraAmbient(s){
       });
     }
   }
-  if($('uAmbStatus'))$('uAmbStatus').textContent=s.error?('提示：'+s.error):s.connected&&s.synced===false?'等待灯带写入成功':'调色或改亮度后提供 6 秒实时预览，随后自动恢复 CAN 联动优先级';
+  if($('uAmbStatus'))$('uAmbStatus').textContent=s.saveFailed?'设置保存未确认，请重试':s.error?('提示：'+s.error):s.connected&&s.synced===false?'等待灯带写入成功':'调色或改亮度后提供 6 秒实时预览，随后自动恢复 CAN 联动优先级';
 }
 async function fetchUltraAmbient(){try{renderUltraAmbient(await jget('/api/ultra/ambient/stats'));}catch(e){if($('uAmbStatus'))$('uAmbStatus').textContent='控制器不可用';}}
 async function postUltraAmb(q){try{renderUltraAmbient(await featurePostJson('/api/ultra/ambient/update?'+q));}catch(e){if($('uAmbStatus'))$('uAmbStatus').textContent='操作失败';}}
@@ -1763,14 +1763,14 @@ function renderUltraAwayPark(s){
   if($('uApEnable'))$('uApEnable').checked=en;
   if($('uApEnableSub'))$('uApEnableSub').textContent=en?('已开启 · 空闲倒计时 '+(s.remainEnSec||0)+' 秒后自动关闭'):'仅本次有效（断电/空闲2分钟自动关闭）；关闭后停止输出，请核实原厂状态';
   if($('uApBeginBtn'))$('uApBeginBtn').disabled=!en||active;
-  if($('uApAbortBtn'))$('uApAbortBtn').disabled=!active&&ph!=='fault';
+  if($('uApAbortBtn'))$('uApAbortBtn').disabled=s.stopPending||(!active&&ph!=='fault');
   if($('uApReason'))$('uApReason').textContent=(UAP_PHASE_ZH[ph]||ph)+' · '+(s.reasonText||'—');
   if($('uApDas'))$('uApDas').textContent=!s.dasFresh?'等待 0x399':((s.parked?'已泊好':s.ready?'就绪':'未就绪')+(s.waitBrake?' · 等踩刹车':'')+(s.stock293Fresh?' · 0x293✓':' · 0x293缺'));
-  if($('uApSlot'))$('uApSlot').textContent=(s.slotFresh&&s.slotType<=3?UAP_SLOT_ZH[s.slotType]:'未选/自动')+(s.activeDir?(' · 锁定方向 '+s.activeDir):' · 码12');
+  if($('uApSlot'))$('uApSlot').textContent=(s.slotFresh&&s.slotType<=3?UAP_SLOT_ZH[s.slotType]:'未选/自动')+(s.activeDir?(' · 锁定方向 '+s.activeDir):' · 待确认方向');
   const sims=[s.sim30a?'30A':'',s.sim3a1?'3A1':'',s.sim3c2?'3C2':'',s.sim102?'102':'',s.sim2e1?'2E1':''].filter(Boolean);
   if($('uApSim'))$('uApSim').textContent=(s.simActive?'模拟请求中':'未激活')+' · 模板 '+(sims.length?sims.join('/'):'无');
   if($('uApCounts'))$('uApCounts').textContent=(s.txOk||0)+'/'+(s.txFail||0)+' · 模拟 '+(s.simTxOk||0)+' · 车身发送失败 '+(s.simTxFail||0)+' 次';
-  if($('uApStatus'))$('uApStatus').textContent=s.lastErr?('上次 TX 码：'+s.lastErr):(s.reasonText||'已就绪');
+  if($('uApStatus'))$('uApStatus').textContent=(s.stopPending||s.stopFailed)?s.reasonText:s.lastErr?('上次 TX 码：'+s.lastErr):(s.reasonText||'已就绪');
 }
 async function fetchUltraAwayPark(){try{renderUltraAwayPark(await jget('/api/ultra/away-park/stats'));}catch(e){if($('uApStatus'))$('uApStatus').textContent='控制器不可用';}}
 async function postUltraAwayPark(q){try{renderUltraAwayPark(await featurePostJson('/api/ultra/away-park/control?'+q));}catch(e){if($('uApStatus'))$('uApStatus').textContent=e?.message||'操作失败';fetchUltraAwayPark();}}

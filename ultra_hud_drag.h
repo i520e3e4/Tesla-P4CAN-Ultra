@@ -82,9 +82,24 @@ static void ultraDragLoad() {
   p.end();
 }
 
+// Called on both the background service and read path so loss of the last
+// speed frame terminates a run even with no browser and no following RX.
+static bool ultraDragExpireLocked(uint32_t now) {
+  if (uHudSpeedMs && int32_t(now-uHudSpeedMs)<=500) return true;
+  if (uDragState==UDRAG_RUNNING || uDragState==UDRAG_READY) {
+    uDragState=UDRAG_IDLE;
+    uDragStartUs=uDrag60Us=0;
+  }
+  uRollArmed=false;
+  uRollStartUs=0;
+  uHudSpeedMs=0;
+  uHudSpeedKphX10=0;
+  return false;
+}
 static void ultraDragSavePbIfDirty() {
   if (canMaintenanceActive()) return;
   portENTER_CRITICAL(&ultraDragMux);
+  ultraDragExpireLocked(millis());
   if (!uPbDirty) {portEXIT_CRITICAL(&ultraDragMux);return;}
   const uint32_t p60 = uPb060Ms, p100 = uPb0100Ms, p60120 = uPb60120Ms;
   const uint16_t pkw = uPbPeakKwX10;
@@ -280,6 +295,7 @@ static String ultraDragStatsJson() {
   uint16_t kph10 = 0, peakKw10 = 0, maxKph10 = 0, pbKw10 = 0;
   uint32_t t60 = 0, t100 = 0, t60120 = 0, pb60 = 0, pb100 = 0, pb60120 = 0;
   portENTER_CRITICAL(&ultraDragMux);
+  const bool speedOk=ultraDragExpireLocked(millis());
   const bool pbPending=uPbDirty;
   st = uDragState;
   kph10 = uHudSpeedKphX10;
@@ -296,6 +312,7 @@ static String ultraDragStatsJson() {
   String out;
   out.reserve(320 + nPts * 14);
   out += pbPending ? R"({"ok":true,"pbPending":true,)" : R"({"ok":true,"pbPending":false,)";
+  out += speedOk ? R"("speedOk":true,)" : R"("speedOk":false,)";
   out += R"("state":")"; out += stName;
   out += "\",\"speedKphX10\":"; out += String(kph10);
   out += ",\"t060Ms\":"; out += String((unsigned long)t60);
@@ -320,7 +337,7 @@ static String ultraDragStatsJson() {
 static String ultraHudStatsJson() {
   const uint32_t now = (uint32_t)millis();
   portENTER_CRITICAL(&ultraDragMux);
-  const uint32_t age=uHudSpeedMs?now-uHudSpeedMs:UINT32_MAX;
+  const uint32_t age=ultraDragExpireLocked(millis()) ? uint32_t(millis()-uHudSpeedMs):UINT32_MAX;
   const uint16_t kph10 = age<=500u ? uHudSpeedKphX10:0;
   portEXIT_CRITICAL(&ultraDragMux);
 
