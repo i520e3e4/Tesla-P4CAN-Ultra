@@ -840,7 +840,7 @@ body.p4-2027 :is(.card,.aDeck,.panel,.page) .toggle input:checked+.track:after{b
 .uAmbSyncColor:active{transform:scale(.92)}
 
 /* Driving instruments and instantaneous pack power. */
-.aCar{padding:0 var(--aPad) 48px;background:linear-gradient(150deg,var(--aStart),var(--aEnd) 70%,var(--aStart))}
+.aCar{padding:0 var(--aPad) 40px;background:linear-gradient(150deg,var(--aStart),var(--aEnd) 70%,var(--aStart))}
 .driveGrid,.driveSide,.driveMeter,.driveSpeed,.aState,.driveHud,.driveAssist,.drivePower,.heatTitle,.heatParams{display:flex;align-items:center}
 .driveGrid{min-height:124px;justify-content:space-between}
 .driveSide,.driveMeter{flex-direction:column;align-items:flex-end;gap:8px}
@@ -858,7 +858,7 @@ body.p4-2027 .driveAssist{width:100%;min-height:47px;margin-top:13px;gap:9px;pad
 body.p4-2027 .driveAssist[data-active]{color:#106448;background:#daf1e9}
 [data-theme="dark"] body.p4-2027 .driveAssist[data-active]{color:#7de3b3;background:#173937}
 .driveAssist strong{margin-left:auto;font-size:14px;font-weight:570}
-.aDeck{position:relative;background:var(--aPanel);border-radius:28px 28px 0 0;margin-top:-28px;padding:15px var(--aPad) 10px}
+.aDeck{position:relative;background:var(--aPanel);border-radius:28px 28px 0 0;margin-top:-24px;padding:14px var(--aPad) 16px}
 .driveSide{gap:5px}
 body.p4-2027 .driveSide .aCharge{min-height:33px}
 .drivePower{font:500 13px/1.2 var(--aDigits);color:var(--aBrand);gap:4px;white-space:nowrap;align-items:baseline;min-height:23px}
@@ -867,7 +867,7 @@ body.p4-2027 .driveSide .aCharge{min-height:33px}
 .drivePower strong{font-size:17px;letter-spacing:-.45px;font-weight:600;font-variant-numeric:tabular-nums}
 .drivePower small{font-size:12px}
 /* Preheat stays at a fixed location, including while a request is pending. */
-.heatCard{--heat:#dc6312;--heat-on:#913906;--heat-tint:#fff3e8;background:var(--aSoft);border-radius:19px;margin:4px 0 15px;padding:12px 15px 17px}
+.heatCard{--heat:#dc6312;--heat-on:#913906;--heat-tint:#fff3e8;background:var(--aSoft);border-radius:19px;margin:2px 0 14px;padding:12px 15px 15px}
 [data-theme=dark] .heatCard{--heat:#ffaf69;--heat-on:#ffba79;--heat-tint:#382b25}
 .heatCard[data-heating]{background:var(--heat-tint)}
 .heatTitle{flex:1;gap:7px;min-height:44px;text-align:left}
@@ -890,34 +890,43 @@ body.p4-2027 #homeHeatTarget{position:absolute;inset:0;width:100%;height:100%;di
 .heatTrack i{display:block;width:0;height:100%;background:#8ba2be;border-radius:6px}
 [data-heating] .heatTrack i{background:var(--heat)}
 #homeHeatNote{margin:10px 0 0;color:var(--aSub);font-size:12px;line-height:1.45}
-.aPins{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:8px -9px 0}
-body.p4-2027 .aPins button{display:flex;flex-direction:column;align-items:center;gap:8px;line-height:17px;font-size:13px;font-weight:500;text-align:center}
+.aPins{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));row-gap:16px;column-gap:4px;margin:10px -6px 0}
+body.p4-2027 .aPins button{display:flex;flex-direction:column;align-items:center;gap:7px;line-height:16px;font-size:12.5px;font-weight:520;text-align:center;min-width:0;padding:2px 0}
 .aPins button{--tone:#2865eb}
 .aPins [data-go=ambient]{--tone:#8353e8}
 .aPins [data-go=timer]{--tone:#d85874}
 .aPins [data-go=lab]{--tone:#008a85}
 .aPins [data-go=heat]{--tone:#ed701e}
-.aPins button span{width:49px;height:49px;border-radius:16px;display:grid;place-items:center;color:var(--tone);background:var(--aTint);background:color-mix(in srgb,var(--tone) 10%,var(--aPanel))}
+.aPins [data-go=drive]{--tone:#e0523c}
+.aPins [data-go=wink]{--tone:#d97706}
+.aPins [data-go=strobe]{--tone:#5b5bd6}
+.aPins [data-go=park]{--tone:#0ea5a4}
+.aPins [data-go=range]{--tone:#0284c7}
+.aPins [data-go=battery]{--tone:#10b981}
+.aPins button span{width:48px;height:48px;border-radius:15px;display:grid;place-items:center;color:var(--tone);background:var(--aTint);background:color-mix(in srgb,var(--tone) 10%,var(--aPanel))}
 [data-theme=dark] .aPins button span{color:color-mix(in srgb,var(--tone) 55%,white);background:color-mix(in srgb,var(--tone) 19%,var(--aPanel))}
-.aPins button b{font:inherit;text-wrap:balance}
+.aPins button b{font:inherit;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 body.p4-2027 .aSystem,#aAssist{background:var(--aPanel)}
 #aAssist[hidden]{display:none!important}
 #aAssist .quickMini{background:var(--aSoft)}
 body.p4-2027 .globaltop .live:before{transition:none}
-@media(max-height:710px){
- .driveGrid{min-height:108px}
- .driveSpeed strong{font-size:60px}
+@media(max-height:755px){
+ .driveGrid{min-height:100px}
+ .driveSpeed strong{font-size:58px}
  .driveSide{gap:3px}
- .aCar{padding-bottom:41px}
- body.p4-2027 .driveAssist{min-height:43px;margin-top:8px}
- .aDeck{padding-block:11px}
- .heatCard{margin-block:3px 9px;padding-block:8px 12px}
- .heatParams{margin-top:8px}
- .aPins{margin-top:5px}
- .aPins button span{width:44px;height:44px;border-radius:14px}
+ .aCar{padding-bottom:34px}
+ body.p4-2027 .driveAssist{min-height:41px;margin-top:8px}
+ .aDeck{margin-top:-20px;padding:10px var(--aPad) 10px}
+ .heatCard{margin:0 0 10px;padding:9px 13px 11px}
+ .heatParams{margin-top:7px}
+ .aDeck .aLine h2{font-size:16px}
+ body.p4-2027 .aDeck .aAction{min-height:34px}
+ .aPins{margin-top:6px;row-gap:11px}
+ body.p4-2027 .aPins button{gap:5px;font-size:12px;line-height:15px}
+ .aPins button span{width:43px;height:43px;border-radius:13px}
 }
 @media(max-width:365px){
- .driveSpeed strong{font-size:49px}
+ .driveSpeed strong{font-size:48px}
  .driveSpeed{font-size:14px;gap:5px}
  .drivePower{font-size:12px}
  .drivePower strong{font-size:15px}
@@ -928,18 +937,49 @@ body.p4-2027 .globaltop .live:before{transition:none}
  .heatTitle>.aIcon:last-child{display:none}
  body.p4-2027 #heatAction{min-width:82px;font-size:13px;padding-inline:8px}
  .heatParams{gap:12px}
- body.p4-2027 .aPins button{font-size:12px}
+ body.p4-2027 .aPins button{font-size:11.5px}
 }
-@media(max-height:600px){
- :root{--aTop:46px;--aBottom:56px}
- body.p4-2027 .driveHud{min-height:37px}
- body.p4-2027 .driveAssist{margin-top:5px;min-height:39px}
- .aCar{padding-bottom:38px}
+@media(max-height:640px){
+ :root{--aTop:46px;--aBottom:54px}
+ .driveGrid{min-height:82px}
+ .driveSpeed strong{font-size:48px}
+ body.p4-2027 .driveHud{min-height:34px;font-size:12px;padding:0 10px}
+ body.p4-2027 .driveAssist{margin-top:6px;min-height:36px;font-size:13px}
+ .aCar{padding-bottom:26px}
+ .aDeck{margin-top:-18px;padding:8px var(--aPad) 8px}
+ .heatCard{margin:0 0 6px;padding:6px 11px 8px}
+ .heatTitle{min-height:32px}
+ body.p4-2027 #heatAction{min-height:32px;font-size:12.5px}
  .heatParams{margin-top:4px}
- .heatParams strong{font-size:21px}
- .heatCard{margin-block:2px 4px}
- .aPins{margin-top:1px}
- body.p4-2027 .aPins button{gap:5px}
+ .heatParams strong{font-size:20px}
+ .heatGoal{min-height:36px}
+ .aDeck .aLine h2{font-size:15px}
+ body.p4-2027 .aDeck .aAction{min-height:28px;font-size:12px}
+ .aPins{margin-top:4px;row-gap:7px}
+ body.p4-2027 .aPins button{gap:4px;font-size:11.5px;line-height:14px}
+ .aPins button span{width:36px;height:36px;border-radius:11px}
+}
+@media(max-height:580px){
+ :root{--aTop:42px;--aBottom:50px}
+ .driveGrid{min-height:74px}
+ .driveSpeed strong{font-size:42px}
+ body.p4-2027 .driveSide .aCharge{min-height:26px;font-size:15px}
+ body.p4-2027 .driveHud{min-height:30px;font-size:11.5px;padding:0 9px}
+ body.p4-2027 .driveAssist{margin-top:4px;min-height:32px;font-size:12px}
+ .aCar{padding-bottom:22px}
+ .aDeck{margin-top:-15px;padding:6px var(--aPad) 6px}
+ .heatCard{margin:0 0 5px;padding:5px 10px 6px}
+ .heatTitle{min-height:28px}
+ body.p4-2027 #heatAction{min-height:28px;font-size:11.5px}
+ .heatParams span{font-size:11px;margin-bottom:1px}
+ .heatParams strong{font-size:18px}
+ .heatGoal{min-height:32px}
+ .aDeck .aLine h2{font-size:14px}
+ body.p4-2027 .aDeck .aAction{min-height:24px;font-size:11.5px}
+ .aPins{margin-top:3px;row-gap:5px}
+ body.p4-2027 .aPins button{gap:3px;font-size:11px;line-height:13px}
+ .aPins button span{width:32px;height:32px;border-radius:9px}
+ .aPins button span svg{width:17px;height:17px}
 }
 /* Foldable unfolded / Duo / tablet / wide-screen responsive layout.
    Keeps narrow phones (< 540px) 100% pixel-identical. */
@@ -988,23 +1028,24 @@ body.p4-2027 .globaltop .live:before{transition:none}
   flex-direction:column;
   justify-content:flex-start;
  }
- body.p4-2027 .page[data-page="home"] .heatCard{margin:0 0 14px}
+ body.p4-2027 .page[data-page="home"] .heatCard{margin:0 0 12px}
  body.p4-2027 .page[data-page="home"] .aPins{
-  grid-template-columns:repeat(2,minmax(0,1fr));
-  margin:10px 0 0;
-  gap:10px;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  margin:8px 0 0;
+  gap:8px;
  }
  body.p4-2027 .page[data-page="home"] .aPins button{
-  flex-direction:row;
-  justify-content:flex-start;
-  text-align:left;
-  gap:10px;
-  padding:10px 12px;
-  border-radius:16px;
+  flex-direction:column;
+  justify-content:center;
+  align-items:center;
+  text-align:center;
+  gap:6px;
+  padding:10px 4px;
+  border-radius:15px;
   background:var(--aSoft);
  }
  body.p4-2027 .page[data-page="home"] .aPins button span{width:40px;height:40px;border-radius:12px;flex:0 0 auto}
- body.p4-2027 .page[data-page="home"] .aPins button b{font-size:13px;line-height:1.25}
+ body.p4-2027 .page[data-page="home"] .aPins button b{font-size:12px;line-height:1.25}
  body.p4-2027 .page[data-page="features"] .aRows:not([hidden]){
   display:grid;
   grid-template-columns:repeat(2,minmax(0,1fr));
@@ -1048,9 +1089,10 @@ body.p4-2027 .globaltop .live:before{transition:none}
  body.p4-2027 .page[data-page="home"] .aLine h2{font-size:14px}
  body.p4-2027 .page[data-page="home"] .aAction{min-height:28px;font-size:12px}
  body.p4-2027 .page[data-page="home"] .aPins{gap:6px;margin-top:4px}
- body.p4-2027 .page[data-page="home"] .aPins button{padding:5px 8px;gap:7px;border-radius:12px}
- body.p4-2027 .page[data-page="home"] .aPins button span{width:28px;height:28px;border-radius:8px}
- body.p4-2027 .page[data-page="home"] .aPins button b{font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ body.p4-2027 .page[data-page="home"] .aPins button{padding:6px 2px;gap:4px;border-radius:11px}
+ body.p4-2027 .page[data-page="home"] .aPins button span{width:30px;height:30px;border-radius:9px}
+ body.p4-2027 .page[data-page="home"] .aPins button span svg{width:17px;height:17px}
+ body.p4-2027 .page[data-page="home"] .aPins button b{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 }
 </style>
 </head>
@@ -1835,9 +1877,9 @@ const categoryPins=new Map([
   ['lab',{title:'进阶功能设置',icon:'FlaskConical'}]
 ]);
 const pinInfo=id=>categoryPins.get(id)||entryRows.get(id).dataset;
-const defaultPins=['ambient','timer','assist','lab'];
-const pinnable=['assist','lab','hud','heat','ambient','buttons','battery','timer','lamp','can','board','sleep','wireless','diag','capture','pedal','blink','wink','apmode','nag','tlssc','vision','continuous','fsd','ulc','lane'];
-const shortPins={sleep:'Wi-Fi 休眠',wireless:'无线连接',diag:'诊断恢复',capture:'研究记录',blink:'转向灯',wink:'眨眼与雨刮',apmode:'AP 回收',nag:'NAG 提醒',tlssc:'信号灯',vision:'视觉限速',continuous:'AP 恢复',fsd:'FSD 显示',ulc:'变道',lane:'自动变道'};
+const defaultPins=['ambient','timer','assist','lab','drive','wink','strobe','park'];
+const pinnable=['assist','lab','hud','heat','ambient','drive','wink','strobe','park','range','buttons','battery','timer','lamp','can','board','sleep','wireless','diag','capture','pedal','blink','apmode','nag','tlssc','vision','continuous','fsd','ulc','lane','shift','r79','service','ota'];
+const shortPins={assist:'自动驾驶',lab:'进阶设置',drive:'动力模式',wink:'眨眼雨刮',strobe:'远光频闪',park:'离车泊入',range:'无限召唤',shift:'智能换挡',r79:'R79 模式',service:'服务模式',ota:'固件更新',sleep:'Wi-Fi 休眠',wireless:'无线连接',diag:'诊断恢复',capture:'研究记录',blink:'转向灯',apmode:'AP 回收',nag:'NAG 提醒',tlssc:'信号灯',vision:'视觉限速',continuous:'AP 恢复',fsd:'FSD 显示',ulc:'变道',lane:'自动变道'};
 const aSheet=$('aSheet');
 let deviceOrigin='home', draftPins=[], savedPins=[], lastPinLayout='', sheetOrigin=null;
 let homeSeenAt=0;
@@ -1849,18 +1891,26 @@ function availableEntry(id){
 function uiIcon(name,size=21){
   return '<svg aria-hidden="true" width="'+size+'" height="'+size+'" class="aIcon"><use href="#ico'+name+'"/></svg>';
 }
-function pinKey(){return 'p4canHomePins.v2.'+window.__p4ProfileId}
+function pinKey(){return 'p4canHomePins.v3.'+window.__p4ProfileId}
 function loadPins(){
   try{
     const found=JSON.parse(localStorage.getItem(pinKey()));
-    savedPins=Array.isArray(found)?[...new Set(found.filter(x=>pinnable.includes(x)))].slice(0,defaultPins.length):[];
+    if(Array.isArray(found)){
+      savedPins=[...new Set(found.filter(x=>pinnable.includes(x)))].slice(0,defaultPins.length);
+    }else{
+      const legacy=JSON.parse(localStorage.getItem('p4canHomePins.v2.'+window.__p4ProfileId));
+      if(Array.isArray(legacy)&&legacy.length){
+        const clean=[...new Set(legacy.filter(x=>pinnable.includes(x)))];
+        savedPins=[...new Set([...clean,...defaultPins])].slice(0,defaultPins.length);
+      }else savedPins=[];
+    }
   }catch(e){savedPins=[]}
   renderPins();
 }
 function visiblePins(){
   const list=savedPins.length?savedPins:defaultPins;
   const valid=list.filter(availableEntry);
-  const fallbacks=[...defaultPins,'board','wireless','diag'].filter(availableEntry);
+  const fallbacks=[...defaultPins,'battery','board','wireless','diag'].filter(availableEntry);
   return [...new Set([...valid,...fallbacks])].slice(0,list.length);
 }
 function renderPins(){
@@ -1869,7 +1919,7 @@ function renderPins(){
   lastPinLayout=key;
   $('aPins').innerHTML=list.map(id=>{
     const row=pinInfo(id);
-    return `<button data-go="${id}" aria-label="${row.title}"><span>${uiIcon(row.icon,23)}</span><b>${categoryPins.has(id)?row.title.replace('功能设置','<br>功能设置'):shortPins[id]||row.title}</b></button>`;
+    return `<button data-go="${id}" aria-label="${row.title}"><span>${uiIcon(row.icon,22)}</span><b>${shortPins[id]||row.title}</b></button>`;
   }).join('');
 }
 function setFeatureGroup(name){

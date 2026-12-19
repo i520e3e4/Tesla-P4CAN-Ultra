@@ -5,6 +5,22 @@
 
 ---
 
+## `v3.48.4-Ultra` — 2026-12-19
+
+### 中文
+- **首页「常用功能」升级为 2×4 八宫格自定义布局并精调全尺寸间距**（`zh-CN/dashboard_source.zh-CN.html` / `zh-CN/dashboard_demo.zh-CN.html` / `index_html.h` / `tests/test_vehicle_overview.js`）：
+  - 在保持原有首页清爽层次的基础上，将底部「常用功能」由单排 4 项扩展为 **2 排 × 4 列共 8 项快捷入口**（默认：**氛围灯 / 加速计时 / 自动驾驶 / 进阶设置 / 动力模式 / 眨眼雨刮 / 远光频闪 / 离车泊入**），每个图标配色区分、单行对齐；
+  - 「编辑常用功能」同步扩容至 8 槽位，新增动力模式、眨眼雨刮、远光频闪、离车泊入、无限召唤、智能换挡、R79 模式、服务模式与固件更新等可固定项，并自动无损迁移旧版 4 格浏览器配置（保留原前 4 项并自动补齐第 2 排）；
+  - 精细重调竖屏手机（含 `320×568`、`375×667`、`390×736`、`390×844`、`430×932`、`492×623`）与折叠屏展开/横屏（`717×512`、`844×390`、`768×1024`）共 **9 种视口 × 深浅双主题** 的纵向节奏与图标尺寸，全部通过 Playwright 零遮挡、零溢出回归校验，并同步更新 README 首页截图。
+
+### English
+- **Home "Quick Shortcuts" Expanded to 2×4 (8 Slots) with Balanced Multi-Viewport Polish** (`zh-CN/dashboard_source.zh-CN.html`, `zh-CN/dashboard_demo.zh-CN.html`, `index_html.h`, `tests/test_vehicle_overview.js`):
+  - Expanded Home Quick Shortcuts from 1×4 to a crisp **2×4 (8-item) grid** (defaults: Ambient Light, Drag Timer, Autopilot, Advanced Lab, Drive Modes, Wink/Wiper, High-Beam Strobe, Walk-Away Autopark) with distinct icon tints and uniform single-line labels;
+  - Upgraded the pin editor to 8 slots, added Drive Modes, Wink/Wiper, Strobe, Walk-Away Autopark, Infinite Summon, SmartShift, R79, Service Mode, and OTA to the pinnable pool, and seamlessly auto-migrated existing v2 4-pin browser preferences to v3;
+  - Tuned vertical rhythm and tile sizing across **9 viewports × 2 themes** (`320×568` through `430×932`, Duo unfolded `717×512`, short landscape `844×390`, tablet `768×1024`) with zero bottom-nav overlap verified by Playwright.
+
+---
+
 ## `v3.48.3-Ultra` — 2026-12-19
 
 ### 中文

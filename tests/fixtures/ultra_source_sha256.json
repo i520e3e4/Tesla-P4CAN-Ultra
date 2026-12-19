@@ -1,8 +1,8 @@
 {
-  "version": "v3.48.3-Ultra",
+  "version": "v3.48.4-Ultra",
   "parent": "3fa1004137e022a78802420d0769e208669da374",
   "files": {
-    "@sketch": "5100a174538eb99570087fda864961ea3e9c3ececb36f1cf382f9dd7bb036e5b",
+    "@sketch": "8eb36fa6a14c97b45a20127d002246b79367463bea583516bdaae59430f6a786",
     "auto_blinker_pure.h": "3ab9e31d08d10774ba297b6ca375b574732f2a5b84ad1a1368e930067c04a611",
     "can_core.h": "b7bcb4bbca0bb30efbbd0c9cf5bbfc08036656561840a3d7016c9702f3364100",
     "can_research_capture.h": "ff021185a286c6d6c465c010b057c1cc033bfc36f2390106be2976f7b69de53e",
@@ -16,10 +16,8 @@
     "vehicle_logic.h": "0e80d972e1ce1b03c61beb5fd1472683f5fceea81955ddbfac10cf7b5d4c1615",
     "web_api.h": "4349afee57028f9ea58aa5762c5632bd41a5f9f53b26c00ae46aaa7f3b949b13"
   },
-  "previousVersion": "v3.48.2-Ultra",
+  "previousVersion": "v3.48.3-Ultra",
   "previousDigests": {
-    "@sketch": "c89b9972cc8ce5b544001859cb5582b7d4380163d54ff857d61c9f025ccd2f41",
-    "s3xy_ble.h": "7fb6ef349a3868c9c0880f7df07818a7a31f87a6d79a661f54f9da3c015bfa4a",
-    "web_api.h": "4d38b417e336c78ae0704950856badec6b6ef2631af3bec9285a6c3277ef0589"
+    "@sketch": "5100a174538eb99570087fda864961ea3e9c3ececb36f1cf382f9dd7bb036e5b"
   }
 }

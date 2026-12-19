@@ -92,12 +92,12 @@ for(let i=1;i<=3;i++)Object.assign(traffic,{
       await page.waitForFunction(()=>universalBootReady&&document.getElementById('aSoc').textContent==='78%');
     };
     await boot();
-    const defaults=['ambient','timer','assist','lab'];
+    const defaults=['ambient','timer','assist','lab','drive','wink','strobe','park'];
     const waitText=(id,value)=>page.waitForFunction(([k,v])=>document.getElementById(k).textContent===v,[id,value]);
     await waitText('heatAvg','12.5');
     await waitText('aAp','NOA 导航');
     assert.deepEqual(await page.locator('#aPins button').evaluateAll(es=>es.map(e=>e.textContent)),
-      ['氛围灯','加速计时','自动驾驶功能设置','进阶功能设置']);
+      ['氛围灯','加速计时','自动驾驶','进阶设置','动力模式','眨眼雨刮','远光频闪','离车泊入']);
     assert.equal(await page.locator('#aHealth,#aDelta,main[data-page=home] .aSystem').count(),0);
     assert.equal(await page.locator('#aSpeed').textContent(),'82');
     assert.equal(await page.locator('#wattDirection').textContent(),'放电');
@@ -119,7 +119,7 @@ for(let i=1;i<=3;i++)Object.assign(traffic,{
     power=-18.6;
     await waitText('wattDirection','放电');
     assert.match(await page.locator('#aCan').innerText(),/3 路/);
-    for(const [width,height] of [[320,568],[375,667],[390,844],[430,932],[492,623],[390,736]]){
+    for(const [width,height] of [[320,568],[375,667],[390,844],[430,932],[492,623],[390,736],[717,512],[844,390],[768,1024]]){
       await page.setViewportSize({width,height});
       for(const theme of ['dark','light']){
         await page.emulateMedia({colorScheme:theme});
@@ -145,7 +145,7 @@ for(let i=1;i<=3;i++)Object.assign(traffic,{
     await snap('edit');
     await tap('[data-ui=savePins]');
     await boot();
-    assert.deepEqual(await pinIds(),['timer','ambient','assist','board']);
+    assert.deepEqual(await pinIds(),['timer','ambient','assist','drive','wink','strobe','park','board']);
     await tap('.aDeck [data-ui=edit]');await tap('[data-ui=resetPins]');await tap('[data-ui=savePins]');
     assert.deepEqual(await pinIds(),defaults);
     for(const [id,selector,panel] of [
@@ -251,6 +251,6 @@ for(let i=1;i<=3;i++)Object.assign(traffic,{
     await tab('settings');requests.length=0;await page.waitForTimeout(2250);
     assert(!requests.some(p=>['/api/ultra/battery/stats','/api/ultra/hud','/api/preheat/stats'].includes(p)));
     assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
-    console.log('PASS combined dashboard: 4 direct entries, category selection, preferences, search, model gates, instant power without history, preheat writes, late/failed responses, data expiry, 6 viewports x 2 themes');
+    console.log('PASS combined dashboard: 8 direct entries (2x4), category selection, preferences, search, model gates, instant power without history, preheat writes, late/failed responses, data expiry, 9 viewports x 2 themes');
   }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
