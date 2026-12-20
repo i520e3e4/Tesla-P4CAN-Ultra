@@ -56,7 +56,8 @@ static constexpr uint32_t UAP_STOCK_LOST_FAULT_MS  = 2000u;
 static constexpr uint32_t UAP_DAS_FRESH_MS         = 1200u;
 static constexpr uint32_t UAP_SLOT_FRESH_MS        = 1500u;
 static constexpr uint32_t UAP_SIM_FRESH_MS         = 3000u;
-static constexpr uint32_t UAP_RESEND_293_MS        = 20u;
+static constexpr uint32_t UAP_RESEND_293_MS        = 50u;
+static constexpr uint32_t UAP_RESEND_293_PARK_MS   = 100u;
 static constexpr uint32_t UAP_TX_STALL_MS          = 1800u;
 static constexpr uint32_t UAP_ARM_WINDOW_MS        = 30000u;
 static constexpr uint32_t UAP_BEGIN_TO_PARK_MS     = 1500u;
@@ -65,8 +66,12 @@ static constexpr uint32_t UAP_ENABLE_TIMEOUT_MS    = 120000u;
 static constexpr uint32_t UAP_ABORT_HOLD_MS        = 1000u;
 static constexpr uint32_t UAP_FAULT_RECOVER_MS     = 3000u;
 static constexpr uint32_t UAP_DONE_DISARM_MS       = 1500u;
+static constexpr uint32_t UAP_PARKED_CONFIRM_MS    = 400u;
 static constexpr uint8_t  UAP_RESTORE_PASSES       = 3u;
 static constexpr uint32_t UAP_RESTORE_INTERVAL_MS  = 15u;
+static constexpr uint32_t UAP_ECHO_GUARD_MS        = 12u;
+static constexpr uint32_t UAP_DUAL_MUX_FRESH_MS    = 500u;
+static constexpr uint32_t UAP_REINFORCE_DELAY_MS   = 15u;
 
 struct UapFrameCache {
   bool     valid;
@@ -74,6 +79,24 @@ struct UapFrameCache {
   uint8_t  dlc;
   uint32_t ms;
   uint8_t  data[8];
+};
+
+struct UapSeedTracker {
+  bool     locked;
+  bool     havePrev;
+  uint8_t  seed;
+  uint8_t  prevSeed;
+  uint8_t  prevCtr;
+  uint32_t lastRxMs;
+  uint32_t prevMs;
+};
+
+struct UapTxGuard {
+  bool     valid;
+  uint8_t  lastTxCtr;
+  uint8_t  lastTxDlc;
+  uint32_t lastTxMs;
+  uint8_t  lastTxData[8];
 };
 
 static portMUX_TYPE &uApMux = ultraDrvMux;
@@ -100,6 +123,19 @@ static volatile uint32_t uApSimTxFail        = 0u;
 static volatile uint32_t uApRestoreCount     = 0u;
 static volatile int32_t  uApLastErr          = 0;
 
+// Per-ID diagnostics for field verification across Model 3 / Y revisions
+static volatile uint32_t uApRx3a1Total       = 0u;
+static volatile uint32_t uAp3a1CkReject      = 0u;
+static volatile uint32_t uApTx3a1Ok          = 0u;
+static volatile uint32_t uApRx30aTotal       = 0u;
+static volatile uint32_t uApTx30aOk          = 0u;
+static volatile uint32_t uApTx3c2Ok          = 0u;
+static volatile uint32_t uApTx102Ok          = 0u;
+static volatile uint32_t uApTx2e1Ok          = 0u;
+static volatile uint8_t  uApBusMask3a1       = 0u;
+static volatile uint32_t uAp3a1LastSimTxMs   = 0u;
+static volatile uint32_t uAp3a1MaxGapMs      = 0u;
+
 static uint32_t uApEpoch             = 0u;
 static bool     uApAbortAccepted     = false;
 static bool     uApMayHaveStarted    = false;
@@ -107,6 +143,7 @@ static bool     uApSawParkedClear    = false;
 static bool     uApMotionSeen        = false;
 static uint32_t uApMotionStartMs     = 0u;
 static uint32_t uApParkConfirmMs     = 0u;
+static uint32_t uApParkedSinceMs     = 0u;
 
 // Non-blocking stock restoration state (0 delay() in CAN tasks)
 static volatile uint8_t  uApRestoreRemain    = 0u;
@@ -123,30 +160,175 @@ static volatile uint8_t  uApSlotType         = 0xFFu; // 0..3
 static volatile uint32_t uApSlotMs           = 0u;
 static volatile uint32_t uApSlotRx           = 0u;
 
-// Per-ID latest real stock frames (never overwritten by our own echoes)
-static UapFrameCache uApStock293[P4_CAN_COUNT] = {};
-static UapFrameCache uApStock30a               = {};
-static UapFrameCache uApStock3a1[P4_CAN_COUNT] = {};
-static UapFrameCache uApStock3c2               = {};
-static UapFrameCache uApStock102               = {};
-static UapFrameCache uApStock2e1               = {};
+// Per-ID latest real stock frames (per physical bus; never overwritten by our own echoes)
+static UapFrameCache  uApStock293[P4_CAN_COUNT] = {};
+static UapFrameCache  uApStock30a[P4_CAN_COUNT] = {};
+static UapFrameCache  uApStock3a1[P4_CAN_COUNT] = {};
+static UapFrameCache  uApStock3c2[P4_CAN_COUNT] = {};
+static UapFrameCache  uApStock102[P4_CAN_COUNT] = {};
+static UapFrameCache  uApStock2e1[P4_CAN_COUNT] = {};
+
+static UapSeedTracker uApSeed3a1[P4_CAN_COUNT]  = {};
+static UapSeedTracker uApSeed30a[P4_CAN_COUNT]  = {};
+static uint32_t       uAp3a1OtherMuxMs[P4_CAN_COUNT] = {};
+static bool           uAp3a1HaveLast[P4_CAN_COUNT]   = {};
+static bool           uAp3a1LastWasDriver[P4_CAN_COUNT] = {};
+static uint8_t        uAp3a1LastRxCtr[P4_CAN_COUNT]  = {};
+static uint8_t        uAp3a1AltHits[P4_CAN_COUNT]    = {};
+
+static bool           uAp293CtrValid[P4_CAN_COUNT]   = {};
+static uint8_t        uAp293LastCtr[P4_CAN_COUNT]    = {};
+
+static UapTxGuard     uApGuard3a1[P4_CAN_COUNT] = {};
+static UapTxGuard     uApGuard30a[P4_CAN_COUNT] = {};
+static UapTxGuard     uApGuard3c2[P4_CAN_COUNT] = {};
+static UapTxGuard     uApGuard102[P4_CAN_COUNT] = {};
+static UapTxGuard     uApGuard2e1[P4_CAN_COUNT] = {};
+static uint32_t       uAp3c2ReinforcedMs[P4_CAN_COUNT] = {};
+static uint32_t       uAp102ReinforcedMs[P4_CAN_COUNT] = {};
+
+// Learned closed-door polarity for 0x102 VCLEFT_frontLatchSwitch (bit 8)
+static bool           uApClosedLatchSwKnown     = false;
+static bool           uApClosedLatchSwVal       = false;
 
 // ─── Pure Checksum & Field Helpers ───────────────────────────
 
-static inline uint8_t uApChecksum30a(const uint8_t *d, uint8_t dlc) {
-  uint16_t s = 0x0Du; // (0x30A & 0xFF) + (0x30A >> 8)
+static inline uint8_t uApAdditiveSeedOf(const uint8_t *d, uint8_t ckIdx) {
+  uint16_t s = 0u;
+  for (uint8_t i = 0; i < ckIdx; ++i) s += d[i];
+  return (uint8_t)(d[ckIdx] - (uint8_t)s);
+}
+
+static inline void uApWriteAdditiveChecksum(uint8_t *d, uint8_t ckIdx, uint8_t seed) {
+  uint16_t s = seed;
+  for (uint8_t i = 0; i < ckIdx; ++i) s += d[i];
+  d[ckIdx] = (uint8_t)s;
+}
+
+static inline bool uApKnownSeed30a(uint8_t s) {
+  return s == 0x0Du; // (0x30A & 0xFF) + (0x30A >> 8)
+}
+
+static inline bool uApKnownSeed3a1(uint8_t s) {
+  // Model 3 captures use 0x34; Model Y / YL use 0xC0; standard ID sum is 0xA4
+  return s == 0x34u || s == 0xC0u || s == 0xA4u;
+}
+
+static inline uint8_t uApChecksum30a(const uint8_t *d, uint8_t dlc, uint8_t seed = 0x0Du) {
+  uint16_t s = seed;
   const uint8_t n = (dlc == 4u) ? 3u : 7u;
   for (uint8_t i = 0; i < n; ++i) s += d[i];
   return (uint8_t)s;
 }
 
-static inline uint8_t uApChecksum3a1(const uint8_t *d) {
-  uint16_t s = 0xC0u;
+static inline uint8_t uApChecksum3a1(const uint8_t *d, uint8_t seed = 0xC0u) {
+  uint16_t s = seed;
   for (uint8_t i = 0; i < 7u; ++i) s += d[i];
   return (uint8_t)s;
 }
 
-static inline bool uApPatch293(uint8_t *d, uint8_t dlc, uint8_t req, uint8_t dir) {
+// Accepts known additive seeds immediately, or auto-learns any constant additive seed
+// confirmed across 2 stock frames with advancing rolling counters. Rejects non-additive/CRC.
+static inline bool uApAcceptSeedLocked(UapSeedTracker &st, uint8_t obsSeed, uint8_t ctr,
+                                       uint32_t now, bool isKnown, uint8_t &seedOut) {
+  if (st.locked) {
+    if (obsSeed == st.seed) {
+      st.lastRxMs = now;
+      st.havePrev = true;
+      st.prevSeed = obsSeed;
+      st.prevCtr = ctr;
+      st.prevMs = now;
+      seedOut = st.seed;
+      return true;
+    }
+    if (isKnown && (uint32_t)(now - st.lastRxMs) > 2000u) {
+      st.seed = obsSeed;
+      st.lastRxMs = now;
+      st.havePrev = true;
+      st.prevSeed = obsSeed;
+      st.prevCtr = ctr;
+      st.prevMs = now;
+      seedOut = obsSeed;
+      return true;
+    }
+    if (st.havePrev && ctr != st.prevCtr && obsSeed == st.prevSeed &&
+        (uint32_t)(now - st.prevMs) <= 1500u) {
+      st.seed = obsSeed;
+      st.lastRxMs = now;
+      st.prevMs = now;
+      seedOut = obsSeed;
+      return true;
+    }
+    st.havePrev = true;
+    st.prevSeed = obsSeed;
+    st.prevCtr = ctr;
+    st.prevMs = now;
+    return false;
+  }
+  if (isKnown) {
+    st.locked = true;
+    st.seed = obsSeed;
+    st.havePrev = true;
+    st.prevSeed = obsSeed;
+    st.prevCtr = ctr;
+    st.lastRxMs = now;
+    st.prevMs = now;
+    seedOut = obsSeed;
+    return true;
+  }
+  if (st.havePrev && ctr != st.prevCtr && obsSeed == st.prevSeed &&
+      (uint32_t)(now - st.prevMs) <= 1500u) {
+    st.locked = true;
+    st.seed = obsSeed;
+    st.lastRxMs = now;
+    st.prevMs = now;
+    seedOut = obsSeed;
+    return true;
+  }
+  st.havePrev = true;
+  st.prevSeed = obsSeed;
+  st.prevCtr = ctr;
+  st.prevMs = now;
+  return false;
+}
+
+static inline bool uApIsOwnEchoLocked(const UapTxGuard &g, const uint8_t *data,
+                                      uint8_t dlc, uint32_t now) {
+  if (!g.valid || (uint32_t)(now - g.lastTxMs) >= UAP_ECHO_GUARD_MS) return false;
+  return g.lastTxDlc == dlc && memcmp(g.lastTxData, data, dlc) == 0;
+}
+
+static inline bool uApIsRecentCtrEchoLocked(const UapTxGuard &g, uint8_t ctr, uint32_t now) {
+  return g.valid && g.lastTxCtr == ctr && (uint32_t)(now - g.lastTxMs) < UAP_ECHO_GUARD_MS;
+}
+
+static inline void uApRecordGuardLocked(UapTxGuard &g, const uint8_t *data, uint8_t dlc,
+                                        uint8_t ctr, uint32_t now) {
+  g.valid = true;
+  g.lastTxCtr = ctr;
+  g.lastTxDlc = dlc;
+  g.lastTxMs = now ? now : 1u;
+  memcpy(g.lastTxData, data, dlc);
+}
+
+static inline bool uApIs3a1DriverFrame(const uint8_t *d, uint8_t dlc) {
+  if (!d || dlc != 8u) return false;
+  if (d[1] == 0xFFu && d[2] == 0xFFu && d[3] == 0xFFu) return false;
+  const uint8_t lo = (uint8_t)(d[6] & 0x0Fu);
+  // pcsEFuseVoltage top nibble: 2 for 12.8-19.1V (both 12V & 16V LV, all years),
+  // or mux 0 (d[0] bit0 == 0) with lo <= 3 (handles 12.xV dip or 0V pcsEFuseVoltage).
+  if (lo == 2u) return true;
+  if ((d[0] & 0x01u) == 0u && lo <= 3u) return true;
+  return false;
+}
+
+static inline bool uAp3a1NeedsPatch(const uint8_t *d) {
+  return ((d[0] & 0x80u) == 0u) || ((d[1] & 0x20u) != 0u) ||
+         ((d[3] & 0xD0u) != 0xC0u) || ((d[4] & 0x03u) != 0u);
+}
+
+static inline bool uApPatch293(uint8_t *d, uint8_t dlc, uint8_t req, uint8_t dir,
+                               bool useExplicitCtr = false, uint8_t explicitCtr = 0u) {
   if (!d || dlc < 8u) return false;
   uint8_t code = 0u;
   if (req == UAP_REQ_BEGIN) {
@@ -157,45 +339,56 @@ static inline bool uApPatch293(uint8_t *d, uint8_t dlc, uint8_t req, uint8_t dir
     return false;
   }
   d[3] = (uint8_t)((d[3] & 0x0Fu) | ((code & 0x0Fu) << 4));
-  const uint8_t ctr = (uint8_t)(((d[6] >> 4) + 1u) & 0x0Fu);
+  const uint8_t ctr = useExplicitCtr ? (uint8_t)(explicitCtr & 0x0Fu)
+                                     : (uint8_t)(((d[6] >> 4) + 1u) & 0x0Fu);
   d[6] = (uint8_t)((d[6] & 0x0Fu) | (ctr << 4));
   d[7] = teslaAdditiveChecksumPure(0x293u, d);
   return true;
 }
 
-static inline bool uApPatch30a(uint8_t *d, uint8_t dlc, bool bumpCtr) {
+static inline bool uApPatch30a(uint8_t *d, uint8_t dlc, bool bumpCtr,
+                               uint8_t seed = 0x0Du, bool alwaysSync = false) {
   if (!d || (dlc != 4u && dlc != 8u)) return false;
   const uint8_t ckIdx = (dlc == 4u) ? 3u : 7u;
-  if (uApChecksum30a(d, dlc) != d[ckIdx]) return false;
+  if (uApChecksum30a(d, dlc, seed) != d[ckIdx]) return false;
   const uint8_t before0 = d[0];
   d[0] = (uint8_t)((d[0] & 0xF8u) | 0x01u); // seat occupancy = 1 (occupied)
   d[0] = (uint8_t)((d[0] & 0xE7u) | 0x08u); // driver buckle = 1 (buckled)
-  if (d[0] == before0) return false;        // already seated & buckled -> no echo needed
+  if (!alwaysSync && d[0] == before0) return false;
   if (bumpCtr) {
     const uint8_t ctrIdx = (dlc == 4u) ? 2u : 6u;
     const uint8_t ctr = (uint8_t)(((d[ctrIdx] >> 4) + 1u) & 0x0Fu);
     d[ctrIdx] = (uint8_t)((d[ctrIdx] & 0x0Fu) | (ctr << 4));
   }
-  d[ckIdx] = uApChecksum30a(d, dlc);
+  d[ckIdx] = uApChecksum30a(d, dlc, seed);
   return true;
 }
 
-static inline bool uApPatch3a1(uint8_t *d, uint8_t dlc, bool bumpCtr) {
-  if (!d || dlc != 8u || (d[6] & 0x0Fu) != 2u) return false;
-  if (uApChecksum3a1(d) != d[7]) return false;
+static inline bool uApPatch3a1WithCtr(uint8_t *d, uint8_t dlc, uint8_t seed,
+                                      uint8_t targetCtr, bool setTargetCtr,
+                                      bool bumpCtr, bool alwaysSync) {
+  if (!uApIs3a1DriverFrame(d, dlc)) return false;
+  if (uApChecksum3a1(d, seed) != d[7]) return false;
   uint8_t before[8];
   memcpy(before, d, 8u);
-  d[0] |= 0x80u;
-  d[1] &= (uint8_t)~0x20u;
-  d[3] = (uint8_t)((d[3] | 0xC0u) & (uint8_t)~0x10u);
-  d[4] &= (uint8_t)~0x03u;
-  if (memcmp(before, d, 8u) == 0) return false;
-  if (bumpCtr) {
+  d[0] |= 0x80u;                                        // VCFRONT_driverPresent = 1
+  d[1] &= (uint8_t)~0x20u;                              // VCFRONT_driverIsLeavingAnySpeed = 0
+  d[3] = (uint8_t)((d[3] | 0xC0u) & (uint8_t)~0x10u);   // driverDoorStatus=1, driverBuckleStatus=1, driverIsLeaving=0
+  d[4] &= (uint8_t)~0x03u;                              // VCFRONT_driverUnbuckled = 0
+  if (!alwaysSync && !setTargetCtr && memcmp(before, d, 8u) == 0) return false;
+  if (setTargetCtr) {
+    d[6] = (uint8_t)((d[6] & 0x0Fu) | ((targetCtr & 0x0Fu) << 4));
+  } else if (bumpCtr) {
     const uint8_t ctr = (uint8_t)(((d[6] >> 4) + 1u) & 0x0Fu);
     d[6] = (uint8_t)((d[6] & 0x0Fu) | (ctr << 4));
   }
-  d[7] = uApChecksum3a1(d);
+  d[7] = uApChecksum3a1(d, seed);
   return true;
+}
+
+static inline bool uApPatch3a1(uint8_t *d, uint8_t dlc, bool bumpCtr,
+                               uint8_t seed = 0xC0u, bool alwaysSync = false) {
+  return uApPatch3a1WithCtr(d, dlc, seed, 0u, false, bumpCtr, alwaysSync);
 }
 
 // 0x3C2 mux0: byte6 bit0-1 frontBuckleSwitch (2=ON), bit2-3 frontOccupancySwitch (2=ON -> 0x08)
@@ -207,13 +400,26 @@ static inline bool uApPatch3c2(uint8_t *d, uint8_t dlc) {
   return true;
 }
 
-// 0x102 VCLEFT_doorStatus: byte0 low nibble = frontLatchStatus (2 = CLOSED)
-static inline bool uApPatch102(uint8_t *d, uint8_t dlc) {
+// 0x102 VCLEFT_doorStatus:
+//   byte0 bit0-3 = frontLatchStatus (2 = CLOSED; keep rear door bit4-7 intact)
+//   byte1 bit0   = frontLatchSwitch (restore learned closed polarity when known)
+//   byte1 bit2   = frontHandlePulled -> 0
+//   byte1 bit4   = frontRelActuatorSwitch -> 0
+//   byte3 bit7   = frontIntSwitchPressed -> 0
+//   byte7 bit6   = frontHandlePulledPersist -> 0
+static inline bool uApPatch102(uint8_t *d, uint8_t dlc,
+                               bool knowLatchSw = false, bool closedLatchSw = false) {
   if (!d || dlc != 8u) return false;
-  const uint8_t next0 = (uint8_t)((d[0] & 0xF0u) | 0x02u);
-  if (d[0] == next0) return false;
-  d[0] = next0;
-  return true;
+  uint8_t before[8];
+  memcpy(before, d, 8u);
+  d[0] = (uint8_t)((d[0] & 0xF0u) | 0x02u);
+  d[1] &= (uint8_t)~0x14u;
+  if (knowLatchSw) {
+    d[1] = closedLatchSw ? (uint8_t)(d[1] | 0x01u) : (uint8_t)(d[1] & (uint8_t)~0x01u);
+  }
+  d[3] &= (uint8_t)~0x80u;
+  d[7] &= (uint8_t)~0x40u;
+  return memcmp(before, d, 8u) != 0;
 }
 
 // 0x2E1 VCFRONT_status mux0: byte6 bit1=anyClosureOpen, bit2=anyDoorOpen -> clear
@@ -293,7 +499,7 @@ static esp_err_t uApSendFrameSafe(uint8_t bus, uint32_t id, uint8_t dlc,
   if (bus >= P4_CAN_COUNT || dlc < 1u || dlc > 8u || !data || id == 0x331u) {
     return ESP_ERR_INVALID_ARG;
   }
-  if (!canTxBarrierMutex || xSemaphoreTake(canTxBarrierMutex, 0) != pdTRUE) {
+  if (!canTxBarrierMutex || xSemaphoreTake(canTxBarrierMutex, pdMS_TO_TICKS(2)) != pdTRUE) {
     return ESP_ERR_TIMEOUT;
   }
   esp_err_t err = ESP_ERR_INVALID_STATE;
@@ -343,14 +549,30 @@ static esp_err_t uApSendFrameSafe(uint8_t bus, uint32_t id, uint8_t dlc,
 }
 
 static bool uApSend293Now(uint8_t bus, const uint8_t stock[8], uint8_t req,
-                          uint8_t dir, uint32_t now, uint32_t session) {
+                          uint8_t dir, uint32_t now, uint32_t session,
+                          bool isResend = false) {
+  if (bus >= P4_CAN_COUNT) return false;
   uint8_t payload[8];
   memcpy(payload, stock, 8u);
-  if (!uApPatch293(payload, 8u, req, dir)) return false;
+  bool useExp = false;
+  uint8_t nextCtr = (uint8_t)(((stock[6] >> 4) + 1u) & 0x0Fu);
+  portENTER_CRITICAL(&uApMux);
+  if (isResend && uAp293CtrValid[bus]) {
+    useExp = true;
+    nextCtr = (uint8_t)((uAp293LastCtr[bus] + 1u) & 0x0Fu);
+  }
+  portEXIT_CRITICAL(&uApMux);
+  if (!uApPatch293(payload, 8u, req, dir, useExp, nextCtr)) return false;
   const esp_err_t err = uApSendFrameSafe(bus, 0x293u, 8u, payload, session, req, false);
   portENTER_CRITICAL(&uApMux);
   const bool ok = (err == ESP_OK);
-  if (ok) ++uApTxOk; else ++uApTxFail;
+  if (ok) {
+    ++uApTxOk;
+    uAp293CtrValid[bus] = true;
+    uAp293LastCtr[bus] = (uint8_t)(payload[6] >> 4);
+  } else {
+    ++uApTxFail;
+  }
   if (session == uApSession && req == uApRequest) {
     uApLastTxMs = now ? now : 1u;
     uApLastErr = err;
@@ -369,46 +591,68 @@ static bool uApSend293Now(uint8_t bus, const uint8_t stock[8], uint8_t req,
   return ok;
 }
 
-// Non-blocking stock restoration pass (advances rolling counters by +step so RCM/DAS accept)
+// Non-blocking stock restoration pass (advances rolling counters by +step using learned seeds)
 static void uApRunRestorePass(uint8_t step, uint32_t now) {
-  UapFrameCache c30a = {}, c3a1[P4_CAN_COUNT] = {}, c3c2 = {}, c102 = {}, c2e1 = {};
+  UapFrameCache c30a[P4_CAN_COUNT] = {}, c3a1[P4_CAN_COUNT] = {};
+  UapFrameCache c3c2[P4_CAN_COUNT] = {}, c102[P4_CAN_COUNT] = {}, c2e1[P4_CAN_COUNT] = {};
+  uint8_t s30a[P4_CAN_COUNT] = {}, s3a1[P4_CAN_COUNT] = {};
+  uint8_t baseCtr30a[P4_CAN_COUNT] = {}, baseCtr3a1[P4_CAN_COUNT] = {};
+  bool l30a[P4_CAN_COUNT] = {}, l3a1[P4_CAN_COUNT] = {};
+
   portENTER_CRITICAL(&uApMux);
-  if (uApStock30a.valid && (uint32_t)(now - uApStock30a.ms) <= UAP_SIM_FRESH_MS) c30a = uApStock30a;
   for (uint8_t b = 0; b < P4_CAN_COUNT; ++b) {
+    if (uApStock30a[b].valid && (uint32_t)(now - uApStock30a[b].ms) <= UAP_SIM_FRESH_MS) {
+      c30a[b] = uApStock30a[b];
+      l30a[b] = uApSeed30a[b].locked;
+      s30a[b] = l30a[b] ? uApSeed30a[b].seed : 0x0Du;
+      const uint8_t ctrIdx = (c30a[b].dlc == 4u) ? 2u : 6u;
+      baseCtr30a[b] = (uApGuard30a[b].valid && (uint32_t)(now - uApGuard30a[b].lastTxMs) <= UAP_SIM_FRESH_MS)
+          ? uApGuard30a[b].lastTxCtr : (uint8_t)(c30a[b].data[ctrIdx] >> 4);
+    }
     if (uApStock3a1[b].valid && (uint32_t)(now - uApStock3a1[b].ms) <= UAP_SIM_FRESH_MS) {
       c3a1[b] = uApStock3a1[b];
+      l3a1[b] = uApSeed3a1[b].locked;
+      s3a1[b] = l3a1[b] ? uApSeed3a1[b].seed : 0x34u;
+      baseCtr3a1[b] = (uApGuard3a1[b].valid && (uint32_t)(now - uApGuard3a1[b].lastTxMs) <= UAP_SIM_FRESH_MS)
+          ? uApGuard3a1[b].lastTxCtr : (uint8_t)(c3a1[b].data[6] >> 4);
+    }
+    if (uApStock3c2[b].valid && (uint32_t)(now - uApStock3c2[b].ms) <= UAP_SIM_FRESH_MS) {
+      c3c2[b] = uApStock3c2[b];
+    }
+    if (uApStock102[b].valid && (uint32_t)(now - uApStock102[b].ms) <= UAP_SIM_FRESH_MS) {
+      c102[b] = uApStock102[b];
+    }
+    if (uApStock2e1[b].valid && (uint32_t)(now - uApStock2e1[b].ms) <= UAP_SIM_FRESH_MS) {
+      c2e1[b] = uApStock2e1[b];
     }
   }
-  if (uApStock3c2.valid && (uint32_t)(now - uApStock3c2.ms) <= UAP_SIM_FRESH_MS) c3c2 = uApStock3c2;
-  if (uApStock102.valid && (uint32_t)(now - uApStock102.ms) <= UAP_SIM_FRESH_MS) c102 = uApStock102;
-  if (uApStock2e1.valid && (uint32_t)(now - uApStock2e1.ms) <= UAP_SIM_FRESH_MS) c2e1 = uApStock2e1;
   portEXIT_CRITICAL(&uApMux);
 
   bool sentAny = false;
-  if (c30a.valid && (c30a.dlc == 4u || c30a.dlc == 8u)) {
-    const uint8_t ctrIdx = (c30a.dlc == 4u) ? 2u : 6u;
-    const uint8_t ckIdx  = (c30a.dlc == 4u) ? 3u : 7u;
-    const uint8_t ctr = (uint8_t)(((c30a.data[ctrIdx] >> 4) + step) & 0x0Fu);
-    c30a.data[ctrIdx] = (uint8_t)((c30a.data[ctrIdx] & 0x0Fu) | (ctr << 4));
-    c30a.data[ckIdx] = uApChecksum30a(c30a.data, c30a.dlc);
-    if (uApSendFrameSafe(c30a.bus, 0x30Au, c30a.dlc, c30a.data, 0u, UAP_REQ_NONE, true) == ESP_OK) sentAny = true;
-  }
   for (uint8_t b = 0; b < P4_CAN_COUNT; ++b) {
-    if (c3a1[b].valid && c3a1[b].dlc == 8u) {
-      const uint8_t ctr = (uint8_t)(((c3a1[b].data[6] >> 4) + step) & 0x0Fu);
+    if (c30a[b].valid && l30a[b] && (c30a[b].dlc == 4u || c30a[b].dlc == 8u)) {
+      const uint8_t ctrIdx = (c30a[b].dlc == 4u) ? 2u : 6u;
+      const uint8_t ckIdx  = (c30a[b].dlc == 4u) ? 3u : 7u;
+      const uint8_t ctr = (uint8_t)((baseCtr30a[b] + step) & 0x0Fu);
+      c30a[b].data[ctrIdx] = (uint8_t)((c30a[b].data[ctrIdx] & 0x0Fu) | (ctr << 4));
+      c30a[b].data[ckIdx] = uApChecksum30a(c30a[b].data, c30a[b].dlc, s30a[b]);
+      if (uApSendFrameSafe(b, 0x30Au, c30a[b].dlc, c30a[b].data, 0u, UAP_REQ_NONE, true) == ESP_OK) sentAny = true;
+    }
+    if (c3a1[b].valid && l3a1[b] && c3a1[b].dlc == 8u) {
+      const uint8_t ctr = (uint8_t)((baseCtr3a1[b] + step) & 0x0Fu);
       c3a1[b].data[6] = (uint8_t)((c3a1[b].data[6] & 0x0Fu) | (ctr << 4));
-      c3a1[b].data[7] = uApChecksum3a1(c3a1[b].data);
+      c3a1[b].data[7] = uApChecksum3a1(c3a1[b].data, s3a1[b]);
       if (uApSendFrameSafe(b, 0x3A1u, 8u, c3a1[b].data, 0u, UAP_REQ_NONE, true) == ESP_OK) sentAny = true;
     }
-  }
-  if (c3c2.valid && c3c2.dlc == 8u) {
-    if (uApSendFrameSafe(c3c2.bus, 0x3C2u, 8u, c3c2.data, 0u, UAP_REQ_NONE, true) == ESP_OK) sentAny = true;
-  }
-  if (c102.valid && c102.dlc == 8u) {
-    if (uApSendFrameSafe(c102.bus, 0x102u, 8u, c102.data, 0u, UAP_REQ_NONE, true) == ESP_OK) sentAny = true;
-  }
-  if (c2e1.valid && c2e1.dlc == 8u) {
-    if (uApSendFrameSafe(c2e1.bus, 0x2E1u, 8u, c2e1.data, 0u, UAP_REQ_NONE, true) == ESP_OK) sentAny = true;
+    if (c3c2[b].valid && c3c2[b].dlc == 8u) {
+      if (uApSendFrameSafe(b, 0x3C2u, 8u, c3c2[b].data, 0u, UAP_REQ_NONE, true) == ESP_OK) sentAny = true;
+    }
+    if (c102[b].valid && c102[b].dlc == 8u) {
+      if (uApSendFrameSafe(b, 0x102u, 8u, c102[b].data, 0u, UAP_REQ_NONE, true) == ESP_OK) sentAny = true;
+    }
+    if (c2e1[b].valid && c2e1[b].dlc == 8u) {
+      if (uApSendFrameSafe(b, 0x2E1u, 8u, c2e1[b].data, 0u, UAP_REQ_NONE, true) == ESP_OK) sentAny = true;
+    }
   }
   if (sentAny) {
     portENTER_CRITICAL(&uApMux);
@@ -436,10 +680,17 @@ static void ultraAwayParkObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     uApDasParked    = parked;
     uApDasWaitBrake = waitBrake;
     uApDasMs        = stamp;
-    if (!parked) uApSawParkedClear = true;
+    if (!parked) {
+      uApSawParkedClear = true;
+      uApParkedSinceMs = 0u;
+    } else if (uApParkedSinceMs == 0u) {
+      uApParkedSinceMs = stamp;
+    }
+    const bool parkedConfirmed = parked && !uKdMoving && uApParkedSinceMs != 0u &&
+        (uint32_t)(stamp - uApParkedSinceMs) >= UAP_PARKED_CONFIRM_MS;
     // Also support Touchscreen-Start walk-away (driver only flipped master ON,
     // tapped Start on car screen, and walked out): auto-disarm cleanly when parked!
-    if (uApEnabled && uApPhase == UAP_IDLE && parked && uApSawParkedClear) {
+    if (uApEnabled && uApPhase == UAP_IDLE && parkedConfirmed && uApSawParkedClear) {
       uApPhase = UAP_DONE;
       uApPhaseMs = stamp;
       uApLastReason = UAP_REASON_DONE;
@@ -488,101 +739,239 @@ static void ultraAwayParkObserve(uint8_t bus, uint32_t id, uint8_t dlc,
     return;
   }
 
-  // 4. Simulation frames (cache real stock always; follow-echo patched whenever uApSimActiveLocked)
+  // 4. Simulation frames (per-bus cache + auto-learned additive seed + E2E counter sync)
   if (id == 0x30Au && (dlc == 4u || dlc == 8u)) {
-    const uint8_t ckIdx = (dlc == 4u) ? 3u : 7u;
-    if (uApChecksum30a(data, dlc) != data[ckIdx]) return;
-    bool simOn = false;
+    const uint8_t ctrIdx = (dlc == 4u) ? 2u : 6u;
+    const uint8_t ckIdx  = (dlc == 4u) ? 3u : 7u;
+    const uint8_t rxCtr  = (uint8_t)(data[ctrIdx] >> 4);
+    const uint8_t obsSeed = uApAdditiveSeedOf(data, ckIdx);
+    bool simOn = false, seedOk = false, ignoreEcho = false;
+    uint8_t seed = 0x0Du;
     portENTER_CRITICAL(&uApMux);
-    uApStock30a.valid = true; uApStock30a.bus = bus; uApStock30a.dlc = dlc; uApStock30a.ms = stamp;
-    memcpy(uApStock30a.data, data, dlc);
-    session = uApSession;
-    simOn = uApSimActiveLocked();
+    uApRx30aTotal++;
+    ignoreEcho = uApIsOwnEchoLocked(uApGuard30a[bus], data, dlc, stamp) ||
+                 uApIsRecentCtrEchoLocked(uApGuard30a[bus], rxCtr, stamp);
+    if (!ignoreEcho) {
+      seedOk = uApAcceptSeedLocked(uApSeed30a[bus], obsSeed, rxCtr, stamp,
+                                   uApKnownSeed30a(obsSeed), seed);
+      if (seedOk) {
+        UapFrameCache &c = uApStock30a[bus];
+        c.valid = true; c.bus = bus; c.dlc = dlc; c.ms = stamp;
+        memcpy(c.data, data, dlc);
+        session = uApSession;
+        simOn = uApSimActiveLocked();
+      }
+    }
     portEXIT_CRITICAL(&uApMux);
-    if (simOn) {
+    if (simOn && seedOk) {
       uint8_t patched[8] = {};
       memcpy(patched, data, dlc);
-      if (uApPatch30a(patched, dlc, true)) {
+      if (uApPatch30a(patched, dlc, true, seed, true)) {
         const esp_err_t e = uApSendFrameSafe(bus, 0x30Au, dlc, patched, session);
-        if (e == ESP_OK) uApSimTxOk++; else uApSimTxFail++;
+        portENTER_CRITICAL(&uApMux);
+        if (e == ESP_OK) {
+          uApSimTxOk++;
+          uApTx30aOk++;
+          uApRecordGuardLocked(uApGuard30a[bus], patched, dlc, (uint8_t)(patched[ctrIdx] >> 4), stamp);
+        } else {
+          uApSimTxFail++;
+        }
+        portEXIT_CRITICAL(&uApMux);
       }
     }
     return;
   }
 
-  if (id == 0x3A1u && dlc == 8u && (data[6] & 0x0Fu) == 2u) {
-    if (uApChecksum3a1(data) != data[7]) return;
-    bool simOn = false;
+  if (id == 0x3A1u && dlc == 8u) {
+    const uint8_t rxCtr   = (uint8_t)(data[6] >> 4);
+    const uint8_t obsSeed = uApAdditiveSeedOf(data, 7u);
+    const bool isDriver   = uApIs3a1DriverFrame(data, 8u);
+    bool simOn = false, seedOk = false, ignoreEcho = false, sendPatched = false;
+    bool useTargetCtr = false;
+    uint8_t seed = 0x34u, targetCtr = 0u;
+    uint8_t baseData[8] = {};
+
     portENTER_CRITICAL(&uApMux);
-    UapFrameCache &c = uApStock3a1[bus];
-    c.valid = true; c.bus = bus; c.dlc = 8u; c.ms = stamp;
-    memcpy(c.data, data, 8u);
-    session = uApSession;
-    simOn = uApSimActiveLocked();
+    uApRx3a1Total++;
+    ignoreEcho = uApIsOwnEchoLocked(uApGuard3a1[bus], data, 8u, stamp) ||
+                 (isDriver && uApIsRecentCtrEchoLocked(uApGuard3a1[bus], rxCtr, stamp));
+    if (!ignoreEcho) {
+      seedOk = uApAcceptSeedLocked(uApSeed3a1[bus], obsSeed, rxCtr, stamp,
+                                   uApKnownSeed3a1(obsSeed), seed);
+      if (!seedOk) {
+        uAp3a1CkReject++;
+      } else {
+        session = uApSession;
+        simOn = uApSimActiveLocked();
+        // Measure whether mux 0 (driver) and mux 1 (thermal) strictly alternate with +1 shared counter
+        if (uAp3a1HaveLast[bus] && uAp3a1LastWasDriver[bus] != isDriver) {
+          const uint8_t step = (uint8_t)((rxCtr - uAp3a1LastRxCtr[bus]) & 0x0Fu);
+          if (step == 1u) {
+            if (uAp3a1AltHits[bus] < 8u) uAp3a1AltHits[bus]++;
+          } else {
+            uAp3a1AltHits[bus] = 0u;
+          }
+        }
+        uAp3a1HaveLast[bus] = true;
+        uAp3a1LastWasDriver[bus] = isDriver;
+        uAp3a1LastRxCtr[bus] = rxCtr;
+
+        const bool sharedDualMux = (uAp3a1AltHits[bus] >= 2u) &&
+            (uAp3a1OtherMuxMs[bus] != 0u) &&
+            ((uint32_t)(stamp - uAp3a1OtherMuxMs[bus]) <= UAP_DUAL_MUX_FRESH_MS);
+
+        if (isDriver) {
+          UapFrameCache &c = uApStock3a1[bus];
+          c.valid = true; c.bus = bus; c.dlc = 8u; c.ms = stamp;
+          memcpy(c.data, data, 8u);
+          uApBusMask3a1 = (uint8_t)(uApBusMask3a1 | (1u << bus));
+          if (simOn) {
+            const bool alreadyLocked = sharedDualMux && uApGuard3a1[bus].valid &&
+                uApGuard3a1[bus].lastTxCtr == rxCtr &&
+                (uint32_t)(stamp - uApGuard3a1[bus].lastTxMs) <= 150u;
+            // Single-mux or unproven dual-mux: always advance ctr+1 directly on driver frame.
+            // Proven shared-counter dual-mux: only emit immediately if not already pre-locked AND
+            // frame needs patching (otherwise upcoming mux-1 triggers ctr+1 cleanly with zero collision).
+            if (!sharedDualMux || (!alreadyLocked && uAp3a1NeedsPatch(data))) {
+              memcpy(baseData, data, 8u);
+              sendPatched = true;
+              useTargetCtr = false;
+            }
+          }
+        } else {
+          // Alternate mux (e.g. mux 1 thermal/heat-pump): leave it untouched.
+          // Only trigger patched mux-0 with ctr = rxCtr + 1 once shared +1/+1 alternation is proven!
+          uAp3a1OtherMuxMs[bus] = stamp;
+          const bool provenNow = (uAp3a1AltHits[bus] >= 2u);
+          if (simOn && provenNow && uApStock3a1[bus].valid &&
+              (uint32_t)(stamp - uApStock3a1[bus].ms) <= UAP_SIM_FRESH_MS) {
+            memcpy(baseData, uApStock3a1[bus].data, 8u);
+            sendPatched = true;
+            useTargetCtr = true;
+            targetCtr = (uint8_t)((rxCtr + 1u) & 0x0Fu);
+          }
+        }
+      }
+    }
     portEXIT_CRITICAL(&uApMux);
-    if (simOn) {
-      uint8_t patched[8] = {};
-      memcpy(patched, data, 8u);
-      if (uApPatch3a1(patched, 8u, true)) {
-        const esp_err_t e = uApSendFrameSafe(bus, 0x3A1u, 8u, patched, session);
-        if (e == ESP_OK) uApSimTxOk++; else uApSimTxFail++;
+
+    if (sendPatched) {
+      if (uApPatch3a1WithCtr(baseData, 8u, seed, targetCtr, useTargetCtr, !useTargetCtr, true)) {
+        const esp_err_t e = uApSendFrameSafe(bus, 0x3A1u, 8u, baseData, session);
+        portENTER_CRITICAL(&uApMux);
+        if (e == ESP_OK) {
+          uApSimTxOk++;
+          uApTx3a1Ok++;
+          if (uAp3a1LastSimTxMs != 0u) {
+            const uint32_t gap = (uint32_t)(stamp - uAp3a1LastSimTxMs);
+            if (gap > uAp3a1MaxGapMs && gap < 5000u) uAp3a1MaxGapMs = gap;
+          }
+          uAp3a1LastSimTxMs = stamp;
+          uApRecordGuardLocked(uApGuard3a1[bus], baseData, 8u, (uint8_t)(baseData[6] >> 4), stamp);
+        } else {
+          uApSimTxFail++;
+        }
+        portEXIT_CRITICAL(&uApMux);
       }
     }
     return;
   }
 
   if (id == 0x3C2u && dlc == 8u && (data[0] & 0x03u) == 0u) {
-    bool simOn = false;
+    bool simOn = false, ignoreEcho = false;
     portENTER_CRITICAL(&uApMux);
-    uApStock3c2.valid = true; uApStock3c2.bus = bus; uApStock3c2.dlc = 8u; uApStock3c2.ms = stamp;
-    memcpy(uApStock3c2.data, data, 8u);
-    session = uApSession;
-    simOn = uApSimActiveLocked();
+    ignoreEcho = uApIsOwnEchoLocked(uApGuard3c2[bus], data, 8u, stamp);
+    if (!ignoreEcho) {
+      UapFrameCache &c = uApStock3c2[bus];
+      c.valid = true; c.bus = bus; c.dlc = 8u; c.ms = stamp;
+      memcpy(c.data, data, 8u);
+      session = uApSession;
+      simOn = uApSimActiveLocked();
+    }
     portEXIT_CRITICAL(&uApMux);
     if (simOn) {
       uint8_t patched[8] = {};
       memcpy(patched, data, 8u);
       if (uApPatch3c2(patched, 8u)) {
         const esp_err_t e = uApSendFrameSafe(bus, 0x3C2u, 8u, patched, session);
-        if (e == ESP_OK) uApSimTxOk++; else uApSimTxFail++;
+        portENTER_CRITICAL(&uApMux);
+        if (e == ESP_OK) {
+          uApSimTxOk++;
+          uApTx3c2Ok++;
+          uApRecordGuardLocked(uApGuard3c2[bus], patched, 8u, 0u, stamp);
+        } else {
+          uApSimTxFail++;
+        }
+        portEXIT_CRITICAL(&uApMux);
       }
     }
     return;
   }
 
   if (id == 0x102u && dlc == 8u) {
-    bool simOn = false;
+    bool simOn = false, ignoreEcho = false, knowSw = false, closedSw = false;
     portENTER_CRITICAL(&uApMux);
-    uApStock102.valid = true; uApStock102.bus = bus; uApStock102.dlc = 8u; uApStock102.ms = stamp;
-    memcpy(uApStock102.data, data, 8u);
-    session = uApSession;
-    simOn = uApSimActiveLocked();
+    ignoreEcho = uApIsOwnEchoLocked(uApGuard102[bus], data, 8u, stamp);
+    if (!ignoreEcho) {
+      UapFrameCache &c = uApStock102[bus];
+      c.valid = true; c.bus = bus; c.dlc = 8u; c.ms = stamp;
+      memcpy(c.data, data, 8u);
+      // Learn true closed-door polarity of VCLEFT_frontLatchSwitch (byte1 bit0)
+      if ((data[0] & 0x0Fu) == 2u && (data[1] & 0x14u) == 0u && (data[3] & 0x80u) == 0u) {
+        uApClosedLatchSwKnown = true;
+        uApClosedLatchSwVal = (data[1] & 0x01u) != 0u;
+      }
+      knowSw = uApClosedLatchSwKnown;
+      closedSw = uApClosedLatchSwVal;
+      session = uApSession;
+      simOn = uApSimActiveLocked();
+    }
     portEXIT_CRITICAL(&uApMux);
     if (simOn) {
       uint8_t patched[8] = {};
       memcpy(patched, data, 8u);
-      if (uApPatch102(patched, 8u)) {
+      if (uApPatch102(patched, 8u, knowSw, closedSw)) {
         const esp_err_t e = uApSendFrameSafe(bus, 0x102u, 8u, patched, session);
-        if (e == ESP_OK) uApSimTxOk++; else uApSimTxFail++;
+        portENTER_CRITICAL(&uApMux);
+        if (e == ESP_OK) {
+          uApSimTxOk++;
+          uApTx102Ok++;
+          uApRecordGuardLocked(uApGuard102[bus], patched, 8u, 0u, stamp);
+        } else {
+          uApSimTxFail++;
+        }
+        portEXIT_CRITICAL(&uApMux);
       }
     }
     return;
   }
 
   if (id == 0x2E1u && dlc == 8u && (data[0] & 0x07u) == 0u) {
-    bool simOn = false;
+    bool simOn = false, ignoreEcho = false;
     portENTER_CRITICAL(&uApMux);
-    uApStock2e1.valid = true; uApStock2e1.bus = bus; uApStock2e1.dlc = 8u; uApStock2e1.ms = stamp;
-    memcpy(uApStock2e1.data, data, 8u);
-    session = uApSession;
-    simOn = uApSimActiveLocked();
+    ignoreEcho = uApIsOwnEchoLocked(uApGuard2e1[bus], data, 8u, stamp);
+    if (!ignoreEcho) {
+      UapFrameCache &c = uApStock2e1[bus];
+      c.valid = true; c.bus = bus; c.dlc = 8u; c.ms = stamp;
+      memcpy(c.data, data, 8u);
+      session = uApSession;
+      simOn = uApSimActiveLocked();
+    }
     portEXIT_CRITICAL(&uApMux);
     if (simOn) {
       uint8_t patched[8] = {};
       memcpy(patched, data, 8u);
       if (uApPatch2e1(patched, 8u)) {
         const esp_err_t e = uApSendFrameSafe(bus, 0x2E1u, 8u, patched, session);
-        if (e == ESP_OK) uApSimTxOk++; else uApSimTxFail++;
+        portENTER_CRITICAL(&uApMux);
+        if (e == ESP_OK) {
+          uApSimTxOk++;
+          uApTx2e1Ok++;
+          uApRecordGuardLocked(uApGuard2e1[bus], patched, 8u, 0u, stamp);
+        } else {
+          uApSimTxFail++;
+        }
+        portEXIT_CRITICAL(&uApMux);
       }
     }
     return;
@@ -622,6 +1011,68 @@ static void ultraAwayParkTick() {
   portEXIT_CRITICAL(&uApMux);
   if (restoreStep > 0u) uApRunRestorePass(restoreStep, now);
 
+  // 1b. Mid-period single reinforcement for counterless 0x3C2 / 0x102 (+15 ms after stock RX)
+  //     Closes any arbitration-loss gap on BODY without flooding the bus.
+  bool rein3c2[P4_CAN_COUNT] = {}, rein102[P4_CAN_COUNT] = {};
+  uint8_t r3c2Data[P4_CAN_COUNT][8] = {}, r102Data[P4_CAN_COUNT][8] = {};
+  bool knowSw = false, closedSw = false;
+  uint32_t reinSess = 0u;
+  portENTER_CRITICAL(&uApMux);
+  if (uApSimActiveLocked()) {
+    reinSess = uApSession;
+    knowSw = uApClosedLatchSwKnown;
+    closedSw = uApClosedLatchSwVal;
+    for (uint8_t b = 0; b < P4_CAN_COUNT; ++b) {
+      if (uApStock3c2[b].valid && uApStock3c2[b].dlc == 8u &&
+          uApStock3c2[b].ms != uAp3c2ReinforcedMs[b]) {
+        const uint32_t age = (uint32_t)(now - uApStock3c2[b].ms);
+        if (age >= UAP_REINFORCE_DELAY_MS && age <= 45u) {
+          memcpy(r3c2Data[b], uApStock3c2[b].data, 8u);
+          if (uApPatch3c2(r3c2Data[b], 8u)) {
+            rein3c2[b] = true;
+            uAp3c2ReinforcedMs[b] = uApStock3c2[b].ms;
+          }
+        }
+      }
+      if (uApStock102[b].valid && uApStock102[b].dlc == 8u &&
+          uApStock102[b].ms != uAp102ReinforcedMs[b]) {
+        const uint32_t age = (uint32_t)(now - uApStock102[b].ms);
+        if (age >= UAP_REINFORCE_DELAY_MS && age <= 45u) {
+          memcpy(r102Data[b], uApStock102[b].data, 8u);
+          if (uApPatch102(r102Data[b], 8u, knowSw, closedSw)) {
+            rein102[b] = true;
+            uAp102ReinforcedMs[b] = uApStock102[b].ms;
+          }
+        }
+      }
+    }
+  }
+  portEXIT_CRITICAL(&uApMux);
+  for (uint8_t b = 0; b < P4_CAN_COUNT; ++b) {
+    if (rein3c2[b]) {
+      const esp_err_t e = uApSendFrameSafe(b, 0x3C2u, 8u, r3c2Data[b], reinSess);
+      portENTER_CRITICAL(&uApMux);
+      if (e == ESP_OK) {
+        uApSimTxOk++; uApTx3c2Ok++;
+        uApRecordGuardLocked(uApGuard3c2[b], r3c2Data[b], 8u, 0u, now);
+      } else {
+        uApSimTxFail++;
+      }
+      portEXIT_CRITICAL(&uApMux);
+    }
+    if (rein102[b]) {
+      const esp_err_t e = uApSendFrameSafe(b, 0x102u, 8u, r102Data[b], reinSess);
+      portENTER_CRITICAL(&uApMux);
+      if (e == ESP_OK) {
+        uApSimTxOk++; uApTx102Ok++;
+        uApRecordGuardLocked(uApGuard102[b], r102Data[b], 8u, 0u, now);
+      } else {
+        uApSimTxFail++;
+      }
+      portEXIT_CRITICAL(&uApMux);
+    }
+  }
+
   bool sendResend = false;
   uint8_t txBus = 0u, txReq = UAP_REQ_NONE, txDir = 0u;
   uint8_t txStock[8] = {};
@@ -630,8 +1081,13 @@ static void ultraAwayParkTick() {
   portENTER_CRITICAL(&uApMux);
   session = uApSession;
 
-  // 2. Idle 120 s master auto-disarm (never interrupts active parking!)
-  if (uApEnabled && uApEnabledAtMs != 0u &&
+  // Keep master enable alive while vehicle is moving (protects Touchscreen-Start walk-away!)
+  if (uApEnabled && uKdMoving) {
+    uApEnabledAtMs = now ? now : 1u;
+  }
+
+  // 2. Idle 120 s master auto-disarm (never interrupts active parking or moving vehicle!)
+  if (uApEnabled && !uKdMoving && uApEnabledAtMs != 0u &&
       (uint32_t)(now - uApEnabledAtMs) >= UAP_ENABLE_TIMEOUT_MS &&
       (uApPhase == UAP_IDLE || uApPhase == UAP_DONE || uApPhase == UAP_FAULT)) {
     uApEnabled = false;
@@ -659,6 +1115,13 @@ static void ultraAwayParkTick() {
   }
 
   const bool dasFresh   = (uApDasMs != 0u) && ((uint32_t)(now - uApDasMs) <= UAP_DAS_FRESH_MS);
+  if (dasFresh && uApDasParked) {
+    if (uApParkedSinceMs == 0u) uApParkedSinceMs = now ? now : 1u;
+  } else {
+    uApParkedSinceMs = 0u;
+  }
+  const bool parkedConfirmed = dasFresh && uApDasParked && !uKdMoving &&
+      uApParkedSinceMs != 0u && (uint32_t)(now - uApParkedSinceMs) >= UAP_PARKED_CONFIRM_MS;
   const bool stockFresh = uApAny293FreshLocked(now, UAP_STOCK_FRESH_MS);
   const bool stockAlive = uApAny293FreshLocked(now, UAP_STOCK_LOST_FAULT_MS);
 
@@ -668,7 +1131,7 @@ static void ultraAwayParkTick() {
       uApRequest = UAP_REQ_NONE;
       uApPhaseMs = now ? now : 1u;
       uApLastReason = uApModeConflictLocked() ? UAP_REASON_DRIVE_MODE : UAP_REASON_TIMEOUT;
-    } else if (dasFresh && uApDasParked) {
+    } else if (parkedConfirmed) {
       uApPhase = UAP_DONE;
       uApRequest = UAP_REQ_NONE;
       uApLastReason = UAP_REASON_DONE;
@@ -687,8 +1150,8 @@ static void ultraAwayParkTick() {
       uApLastReason = UAP_REASON_DRIVE_MODE;
       uApPhaseMs = now ? now : 1u;
       uApScheduleRestoreLocked(now);
-    } else if (dasFresh && uApDasParked) {
-      // Vehicle confirmed autopark completion (0x399 bit 25 = DAS_autoParked)
+    } else if (parkedConfirmed) {
+      // Vehicle sustained autopark completion (0x399 bit 25 = DAS_autoParked >= 400 ms & stopped)
       uApPhase = UAP_DONE;
       uApRequest = UAP_REQ_NONE;
       uApLastReason = UAP_REASON_DONE;
@@ -700,19 +1163,16 @@ static void ultraAwayParkTick() {
       uApRequest = UAP_REQ_NONE;
       uApLastReason = UAP_REASON_TIMEOUT;
       uApPhaseMs = now ? now : 1u;
-      uApScheduleRestoreLocked(now);
     } else if (!stockAlive) {
       uApPhase = UAP_FAULT;
       uApRequest = UAP_REQ_NONE;
       uApLastReason = UAP_REASON_STOCK_LOST;
       uApPhaseMs = now ? now : 1u;
-      uApScheduleRestoreLocked(now);
     } else if ((uint32_t)(now - (uApSessionTxOk ? uApLastAcceptedMs : uApStartedMs)) >= UAP_TX_STALL_MS) {
       uApPhase = UAP_FAULT;
       uApRequest = UAP_REQ_NONE;
       uApLastReason = UAP_REASON_TX_STALL;
       uApPhaseMs = now ? now : 1u;
-      uApScheduleRestoreLocked(now);
     } else {
       // Promote BEGIN -> PARKING after 1.5 s of healthy TX (or motion)
       if (uApPhase == UAP_BEGIN && uApSessionTxOk > 0u &&
@@ -721,8 +1181,9 @@ static void ultraAwayParkTick() {
         uApPhaseMs = now ? now : 1u;
         uApLastReason = UAP_REASON_RUNNING;
       }
-      // Periodic 20 ms resend of 0x293 BEGIN to keep request latched between stock frames
-      if ((uApLastTxMs == 0u || (uint32_t)(now - uApLastTxMs) >= UAP_RESEND_293_MS) &&
+      // Periodic 0x293 resend (50 ms in BEGIN, 100 ms in PARKING) with advancing rolling counter
+      const uint32_t resendInt = (uApPhase == UAP_PARKING) ? UAP_RESEND_293_PARK_MS : UAP_RESEND_293_MS;
+      if ((uApLastTxMs == 0u || (uint32_t)(now - uApLastTxMs) >= resendInt) &&
           uApFresh293Locked(now, txStock, txBus, UAP_STOCK_LOST_FAULT_MS)) {
         sendResend = true;
         txReq = uApRequest;
@@ -747,7 +1208,7 @@ static void ultraAwayParkTick() {
 
   portEXIT_CRITICAL(&uApMux);
 
-  if (sendResend) uApSend293Now(txBus, txStock, txReq, txDir, now, session);
+  if (sendResend) uApSend293Now(txBus, txStock, txReq, txDir, now, session, true);
 }
 
 // ─── Web Control Actions ─────────────────────────────────────
@@ -795,8 +1256,11 @@ static bool ultraAwayParkSetEnabled(bool on) {
     uApEnabled = true;
     uApEnabledAtMs = now ? now : 1u;
     uApSawParkedClear = !uApDasParked;
+    uApParkedSinceMs = 0u;
     uApRestoreRemain = 0u;
     uApLastReason = UAP_REASON_NONE;
+    uAp3a1LastSimTxMs = 0u;
+    uAp3a1MaxGapMs = 0u;
     if (uApPhase == UAP_DONE || uApPhase == UAP_FAULT) {
       uApPhase = UAP_IDLE;
       uApRequest = UAP_REQ_NONE;
@@ -850,6 +1314,7 @@ static bool ultraAwayParkBegin(String &errOut) {
     uApLastErr = 0;
     uApStartedMs = now ? now : 1u;
     uApParkConfirmMs = 0u;
+    uApParkedSinceMs = 0u;
     uApActiveDir = 0u;
 
     if (dasFresh && uApDasReady) {
@@ -911,11 +1376,12 @@ static const char *uApReasonText(uint8_t r) {
 static String ultraAwayParkStatsJson() {
   const uint32_t now = (uint32_t)millis();
   bool enabled, simActive, dasFresh, ready, parked, waitBrake, stockFresh, slotFresh;
-  bool v30a, v3a1, v3c2, v102, v2e1;
-  uint8_t phase, reason, slotType, activeDir;
+  bool v30a = false, v3a1 = false, v3c2 = false, v102 = false, v2e1 = false, dual3a1 = false, shared3a1 = false;
+  uint8_t phase, reason, slotType, activeDir, bus3a1;
   uint32_t txOk, txFail, simTxOk, simTxFail, restores, slotRx;
+  uint32_t rx3a1, rej3a1, tx3a1, rx30a, tx30a, tx3c2, tx102, tx2e1, maxGap3a1Ms;
   uint32_t remainRunMs = 0u, remainEnMs = 0u;
-  int32_t lastErr;
+  int32_t lastErr, seed3a1 = -1, seed30a = -1;
 
   portENTER_CRITICAL(&uApMux);
   enabled    = uApEnabled;
@@ -931,20 +1397,33 @@ static String ultraAwayParkStatsJson() {
   slotType   = uApSlotType;
   slotRx     = uApSlotRx;
   activeDir  = uApActiveDir;
-  v30a       = uApStock30a.valid && (uint32_t)(now - uApStock30a.ms) <= UAP_SIM_FRESH_MS;
-  v3a1       = false;
+  bus3a1     = uApBusMask3a1;
   for (uint8_t b = 0; b < P4_CAN_COUNT; ++b) {
+    if (uApStock30a[b].valid && (uint32_t)(now - uApStock30a[b].ms) <= UAP_SIM_FRESH_MS) v30a = true;
     if (uApStock3a1[b].valid && (uint32_t)(now - uApStock3a1[b].ms) <= UAP_SIM_FRESH_MS) v3a1 = true;
+    if (uApStock3c2[b].valid && (uint32_t)(now - uApStock3c2[b].ms) <= UAP_SIM_FRESH_MS) v3c2 = true;
+    if (uApStock102[b].valid && (uint32_t)(now - uApStock102[b].ms) <= UAP_SIM_FRESH_MS) v102 = true;
+    if (uApStock2e1[b].valid && (uint32_t)(now - uApStock2e1[b].ms) <= UAP_SIM_FRESH_MS) v2e1 = true;
+    if (uAp3a1OtherMuxMs[b] != 0u && (uint32_t)(now - uAp3a1OtherMuxMs[b]) <= UAP_SIM_FRESH_MS) dual3a1 = true;
+    if (uAp3a1AltHits[b] >= 2u && uAp3a1OtherMuxMs[b] != 0u && (uint32_t)(now - uAp3a1OtherMuxMs[b]) <= UAP_SIM_FRESH_MS) shared3a1 = true;
+    if (seed3a1 < 0 && uApSeed3a1[b].locked) seed3a1 = (int32_t)uApSeed3a1[b].seed;
+    if (seed30a < 0 && uApSeed30a[b].locked) seed30a = (int32_t)uApSeed30a[b].seed;
   }
-  v3c2       = uApStock3c2.valid && (uint32_t)(now - uApStock3c2.ms) <= UAP_SIM_FRESH_MS;
-  v102       = uApStock102.valid && (uint32_t)(now - uApStock102.ms) <= UAP_SIM_FRESH_MS;
-  v2e1       = uApStock2e1.valid && (uint32_t)(now - uApStock2e1.ms) <= UAP_SIM_FRESH_MS;
   txOk       = uApTxOk;
   txFail     = uApTxFail;
   simTxOk    = uApSimTxOk;
   simTxFail  = uApSimTxFail;
   restores   = uApRestoreCount;
   lastErr    = uApLastErr;
+  rx3a1      = uApRx3a1Total;
+  rej3a1     = uAp3a1CkReject;
+  tx3a1      = uApTx3a1Ok;
+  rx30a      = uApRx30aTotal;
+  tx30a      = uApTx30aOk;
+  tx3c2      = uApTx3c2Ok;
+  tx102      = uApTx102Ok;
+  tx2e1      = uApTx2e1Ok;
+  maxGap3a1Ms = uAp3a1MaxGapMs;
   if ((phase == UAP_ARMED || phase == UAP_BEGIN || phase == UAP_PARKING) &&
       uApDeadlineMs != 0u && (int32_t)(uApDeadlineMs - now) > 0) {
     remainRunMs = (uint32_t)(uApDeadlineMs - now);
@@ -956,7 +1435,7 @@ static String ultraAwayParkStatsJson() {
   portEXIT_CRITICAL(&uApMux);
 
   String j;
-  j.reserve(560);
+  j.reserve(768);
   JsonWriterArduino jw(j);
   jw.boolean("ok", true);
   jw.boolean("stopPending", phase == UAP_ABORTING);
@@ -980,6 +1459,20 @@ static String ultraAwayParkStatsJson() {
   jw.boolean("sim3c2", v3c2);
   jw.boolean("sim102", v102);
   jw.boolean("sim2e1", v2e1);
+  jw.boolean("dual3a1", dual3a1);
+  jw.boolean("shared3a1", shared3a1);
+  jw.u32("maxGap3a1Ms", maxGap3a1Ms);
+  jw.u32("bus3a1", bus3a1);
+  jw.i32("seed3a1", seed3a1);
+  jw.i32("seed30a", seed30a);
+  jw.u32("rx3a1", rx3a1);
+  jw.u32("rej3a1", rej3a1);
+  jw.u32("tx3a1", tx3a1);
+  jw.u32("rx30a", rx30a);
+  jw.u32("tx30a", tx30a);
+  jw.u32("tx3c2", tx3c2);
+  jw.u32("tx102", tx102);
+  jw.u32("tx2e1", tx2e1);
   jw.u32("remainRunSec", remainRunMs / 1000u);
   jw.u32("remainEnSec", remainEnMs / 1000u);
   jw.u32("txOk", txOk);

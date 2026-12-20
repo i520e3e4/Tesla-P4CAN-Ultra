@@ -8,6 +8,7 @@
 #define EAP_NR_KEY_ON         "eapNrOn"    // independent toggle (default true)
 #define EAP_NR_KEY_FRAME      "eapFrame"   // cached 0x331 payload (2..16 hex chars)
 #define EAP_NR_WINDOW_MS      60000u
+#define EAP_NR_BOOT_BLIND_MS  10000u       // max pre-0x331 blind boot prime (12V sleep safe)
 #define EAP_NR_FAST_WINDOW_MS 5000u
 #define EAP_NR_FAST_PERIOD_MS 50u          // 20 Hz during first 5 s
 #define EAP_NR_PERIOD_MS      100u         // 10 Hz during 5..60 s
@@ -31,6 +32,7 @@ static volatile uint32_t eapNrReplaySkip = 0;
 static volatile uint32_t eapNrLastReplayMs = 0;
 static volatile uint32_t eapNrAttemptMs=0, eapNrConsumedRxMs=0;
 static volatile bool eapNrAwaitStock=false;
+static volatile bool eapNrWakeConfirmPending=false;
 static bool eapNrContinuousRx=false;
 static volatile int16_t  eapNrLastErr = 0;
 static volatile uint32_t eapNrArmedMs = 0;
@@ -146,6 +148,7 @@ static bool eapNrSetEnabled(bool on) {
       eapNrBurst = 0;
       eapNrAttemptMs=0;
       eapNrLastReplayMs = 0;
+      eapNrWakeConfirmPending = false;
     }
   }
   xSemaphoreGive(canTxBarrierMutex);
@@ -190,9 +193,23 @@ static void eapNrObserve331(uint8_t bus, uint32_t id, uint8_t dlc,
   const uint32_t stamp=ms ? ms : 1u;
   // Only renewed source evidence re-arms a lapsed session. Other traffic
   // alone does not establish a restart or validate the cached payload.
-  if (eapNrAwaitStock || (eapNrStockMs && uint32_t(stamp-eapNrStockMs)>=EAP_NR_MCU_REBOOT_GAP_MS)) {
+  // After a >=6 s sleep gap, require a 2nd stock 0x331 within 2.5 s before
+  // starting continuous 20 Hz replay so 1-frame sleep checks never wake the car.
+  if (eapNrAwaitStock) {
     eapNrArmedMs=stamp;
     eapNrBurst=0;
+    eapNrWakeConfirmPending=false;
+  } else if (eapNrStockMs) {
+    const uint32_t gap = (uint32_t)(stamp - eapNrStockMs);
+    if (gap >= EAP_NR_MCU_REBOOT_GAP_MS) {
+      eapNrWakeConfirmPending = true;
+    } else if (eapNrWakeConfirmPending && gap <= EAP_NR_STOCK_FRESH_MS) {
+      eapNrWakeConfirmPending = false;
+      eapNrArmedMs = stamp;
+      eapNrBurst = 0;
+    }
+  } else {
+    eapNrWakeConfirmPending = false;
   }
   eapNrStockMs=stamp;
   eapNrAwaitStock=false;
@@ -216,13 +233,17 @@ static void eapNrObserve331(uint8_t bus, uint32_t id, uint8_t dlc,
   portEXIT_CRITICAL(&serviceSettingsMux);
 }
 
-// Preserve the initial cached window. After startup, traffic without a
-// recent stock frame is insufficient to extend an old session.
+// Preserve the initial cached window (capped to EAP_NR_BOOT_BLIND_MS before any
+// stock 0x331 is seen). After startup, traffic without a confirmed awake stock
+// 0x331 stream is insufficient to extend or re-arm a session during sleep.
 static bool eapNrWindowActive(uint32_t now, uint32_t rx) {
   if (activeProfileIsYl() || !rx || uint32_t(now-rx)>EAP_NR_PERIOD_MS ||
       eapNrAwaitStock || canUsbPassive() || canTxAdministrativeHold) return false;
-  if (eapNrStockMs) return uint32_t(now-eapNrStockMs)<=EAP_NR_STOCK_FRESH_MS;
-  return !eapNrArmedMs || uint32_t(now-eapNrArmedMs)<EAP_NR_WINDOW_MS;
+  if (eapNrStockMs) {
+    if (eapNrWakeConfirmPending) return false;
+    return uint32_t(now-eapNrStockMs)<=EAP_NR_STOCK_FRESH_MS;
+  }
+  return !eapNrArmedMs || uint32_t(now-eapNrArmedMs)<EAP_NR_BOOT_BLIND_MS;
 }
 
 static void eapNrTick() {
@@ -292,6 +313,17 @@ static void eapNrStatsAppend(String &json) {
       (uint32_t)(now - eapNrStockMs) <= EAP_NR_STOCK_FRESH_MS;
   const bool windowActive=eapNrWindowActive(now,p4CanLastRxMs[P4_CHASSIS]);
 
+  uint8_t gate = 0u;
+  const char *gateName = "off";
+  if (!on || !prereq || activeProfileIsYl() || !frameValid) {
+    gate = 0u; gateName = "off";
+  } else if (windowActive) {
+    if (eapNrStockMs != 0u) { gate = 1u; gateName = "stock"; }
+    else { gate = 2u; gateName = "boot_prime"; }
+  } else {
+    gate = 3u; gateName = "sleep_blocked";
+  }
+
   const char *state = "off";
   if (!on) state = "off";
   else if (!prereq) state = "prereq";
@@ -304,6 +336,8 @@ static void eapNrStatsAppend(String &json) {
   json += ",\"prereq\":";
   json += prereq ? "true" : "false";
   json += ",\"state\":\""; json += state;
+  json += "\",\"gate\":"; json += String((unsigned)gate);
+  json += ",\"gateName\":\""; json += gateName;
   json += "\",\"cacheValid\":";
   json += frameValid ? "true" : "false";
   json += ",\"cacheLen\":"; json += String((unsigned)frameLen);

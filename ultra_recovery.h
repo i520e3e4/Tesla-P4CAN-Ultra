@@ -6,7 +6,8 @@ static void ultraResetForCanRecovery() {
   ++uApSession;
   uApEnabled=false;
   uApPhase=UAP_IDLE;uApRequest=UAP_REQ_NONE;uApEpoch=0;
-  uApDasMs=uApSlotMs=uApParkConfirmMs=0;
+  uApDasMs=uApSlotMs=uApParkConfirmMs=uApParkedSinceMs=0;
+  uAp3a1LastSimTxMs=0u;uAp3a1MaxGapMs=0u;
   uApLastReason=UAP_REASON_NONE;
   uApMotionSeen=false; uApSessionTxOk=0;
   uApMayHaveStarted=uApAbortAccepted=uApSawParkedClear=false; uApMotionStartMs=0;
@@ -14,7 +15,27 @@ static void ultraResetForCanRecovery() {
   uApActiveDir=0;uApLastErr=0;
   for(auto &c:uApStock293)c={};
   for(auto &c:uApStock3a1)c={};
-  uApStock30a=uApStock102=uApStock2e1=uApStock3c2={};
+  for(auto &c:uApStock30a)c={};
+  for(auto &c:uApStock3c2)c={};
+  for(auto &c:uApStock102)c={};
+  for(auto &c:uApStock2e1)c={};
+  for(auto &s:uApSeed3a1)s={};
+  for(auto &s:uApSeed30a)s={};
+  for(auto &m:uAp3a1OtherMuxMs)m=0u;
+  for(auto &b:uAp3a1HaveLast)b=false;
+  for(auto &b:uAp3a1LastWasDriver)b=false;
+  for(auto &c:uAp3a1LastRxCtr)c=0u;
+  for(auto &h:uAp3a1AltHits)h=0u;
+  for(auto &b:uAp293CtrValid)b=false;
+  for(auto &c:uAp293LastCtr)c=0u;
+  for(auto &g:uApGuard3a1)g={};
+  for(auto &g:uApGuard30a)g={};
+  for(auto &g:uApGuard3c2)g={};
+  for(auto &g:uApGuard102)g={};
+  for(auto &g:uApGuard2e1)g={};
+  for(auto &m:uAp3c2ReinforcedMs)m=0u;
+  for(auto &m:uAp102ReinforcedMs)m=0u;
+  uApClosedLatchSwKnown=false;uApClosedLatchSwVal=false;uApBusMask3a1=0u;
   uKdActive=uKdHolding=false; uKdPreemptLeft=0;
   uKdPrimaryGearMs=uKdGearMs=uKdSpeedMs=uKdPedalMs=0;uKdMoving=false; uKdGear=uKdPedalPct=0;
   uKdBrakePressed=false; uKdBrakeMs=0;uKdStopped=false;
@@ -42,6 +63,7 @@ static void ultraResetForCanRecovery() {
   uDragState=UDRAG_IDLE;uRollArmed=false;uRollStartUs=0;
   portEXIT_CRITICAL(&ultraDragMux);
   eapNrAwaitStock=true;
+  eapNrWakeConfirmPending=false;
   eapNrAttemptMs=eapNrConsumedRxMs=0;
   eapNrStockMs=0;
 }

@@ -5,6 +5,44 @@
 
 ---
 
+## `v3.48.5-Ultra` — 2026-12-21
+
+### 中文
+- **离车自动泊入（Model 3/Y）全链路深度修复与诊断增强**（`ultra_away_park.h` / `can_runtime.h` / `ultra_recovery.h` / 仪表盘 / `tests/ultra/runtime.cpp`）：
+  - **`0x3A1` / `0x30A` 校验和种子自动学习**：内置 Model 3（`0x34`）、Model Y/YL（`0xC0`）与标准（`0xA4`）种子并支持任意常数加法种子双帧自动学习（同时拒绝非加法/CRC 帧），彻底解决 Model 3 开门瞬挂 P 挡问题；
+  - **`0x3A1` 严格双路共享滚码校验**：仅在连续观测到 `≥ 2` 次 `mux 0` / `mux 1` 严格 `+1/+1` 交替后才启用 `sharedDualMux` 预锁，且计数器回显过滤仅作用于 `mux 0` 帧，避免误滤紧随其后的 `mux 1`；
+  - **`0x102` 门锁全字段同步**：自动学习关门状态下 `frontLatchSwitch` 极性，清零拉手/内开关/执行器/持久标志位并完整保留后门状态；
+  - **亚毫秒级响应与 `+15 ms` 单次周期内加固**：将 `ultraAwayParkObserve()` 提前至三路 CAN 接收首位，离车泊入激活期间 `canTaskNativeA` 启用低延迟让渡（将无计数器 `0x3C2` / `0x102` 响应延迟压缩至 `< 250 µs`），并在每帧原厂 `0x3C2` / `0x102` 后 `+15 ms` 补发恰好 1 帧状态同步，消除泊入中途漏帧告警；
+  - **修复 `0x293` 周期重发滚码冻结**：重发节拍收敛为发起 `50 ms` / 泊入 `100 ms`，滚动计数器按上次成功发送值递增而非重复同一 `stockCtr + 1`；
+  - **完成态 `400 ms` 防抖与运动期续期**：`DAS_autoParked` (`0x399` bit 25) 需持续 `≥ 400 ms` 且车速静止才判定 `DONE` 回放原厂帧；车辆移动期间自动续期 120 s 空闲倒计时；
+  - **面板诊断增强**：离车泊入页「报文诊断」新增 `3A1` 种子、双路验证标记（`双路✓`）、最大发送间隔与模拟失败计数显示。
+- **12V 常电休眠防唤醒加固 & 休眠门控诊断（#6）**（`eap_anti_restart.h` / `ultra_recovery.h` / `tests/ultra/startup.cpp`）：
+  - 冷启动未收到原厂 `0x331` 前的盲发上限由 60 秒收紧至 **10 秒（`EAP_NR_BOOT_BLIND_MS`）**，避免车辆休眠期间模块重启被底盘常电节点背景帧触发长时间补发；
+  - 原厂 `0x331` 断流 `≥ 6 秒`（休眠）后，需 2.5 秒内连续收到 **≥ 2 帧**原厂 `0x331` 确认车辆真正唤醒后才恢复 `eapNrTick()` 连续 20 Hz 补发（首帧仍由 `chinaRestoreEcho()` 即时回显），阻断休眠体检单帧引发的 13 分钟循环唤醒；
+  - `/api/service-mode/stats` 的 `eap` 对象新增 `gate`（`0=off / 1=stock / 2=boot_prime / 3=sleep_blocked`）与 `gateName` 字段。
+- **无限距离召唤（`0x309 → 0x3DB`）远程唤醒底盘直发修复（#5）**（`summon_range_unlock.h` / `tests/ultra/startup.cpp`）：
+  - 解除 `0x3DB` 发送对 `p4CanAllRunning()`（要求 PARTY 唤醒）的依赖，改为与 `0x331` / R79 一致的 `P4_CHASSIS` 独立直发（`sruTransmitChassisDirect()`），互斥锁等待由 `0` 提升至 `1 ms`，修复 X170 远程唤醒召唤时 PARTY 未醒导致 `0x3DB` 被静默跳过的问题。
+- **同步发布 ESP32-C5 与 ESP32-C6 双版本官方 OTA 固件**（均为 ESP32-P4 REV3.X + 32 MB Flash 中文版）。
+
+### English
+- **Walk-Away Autopark (Model 3/Y) End-to-End Reliability & Diagnostics Overhaul** (`ultra_away_park.h`, `can_runtime.h`, `ultra_recovery.h`, dashboards, `tests/ultra/runtime.cpp`):
+  - **Auto-Learned Additive Checksum Seeds (`0x3A1` / `0x30A`)**: Built-in support for Model 3 (`0x34`), Model Y/YL (`0xC0`), and standard (`0xA4`) seeds plus 2-frame auto-learning for arbitrary constant additive seeds (rejecting CRC/non-additive frames), fixing immediate Park shift on door open on Model 3;
+  - **Proven Shared-Counter Dual-Mux on `0x3A1`**: Only enables `sharedDualMux` pre-locking after observing `>= 2` strict `+1/+1` `mux 0`/`mux 1` transitions, and scopes counter-echo filtering strictly to `mux 0` driver frames;
+  - **Complete `0x102` Door Status Sync**: Learns closed `frontLatchSwitch` polarity, clears handle/interior-switch/actuator/persist bits while preserving rear door bits;
+  - **Sub-Millisecond Echo & `+15 ms` Single Mid-Period Reinforcement**: Promoted `ultraAwayParkObserve()` to first callback across all 3 CAN paths, added cooperative low-latency yielding in `canTaskNativeA` while Walk-Away Autopark is active (`< 250 µs` echo latency on counterless `0x3C2` / `0x102`), and added a single `+15 ms` reinforcement per stock frame to eliminate mid-parking drop-outs;
+  - **Fixed `0x293` Frozen Resend Counter**: Advances rolling counter sequentially from last accepted TX (`uAp293LastCtr + 1`) at `50 ms` (`BEGIN`) / `100 ms` (`PARKING`);
+  - **Sustained `400 ms` `DONE` Debounce & Motion-Safe Timeout**: Requires `DAS_autoParked` (`0x399` bit 25) to hold for `>= 400 ms` while stationary before restoring stock frames; refreshes the 120 s idle auto-disarm timer while moving;
+  - **Expanded Dashboard Diagnostics**: Displays `3A1` seed, verified dual-mux badge (`双路✓`), max TX gap, and simulation failure count.
+- **12V Constant-Power Sleep-Wake Hardening & Gate Telemetry (#6)** (`eap_anti_restart.h`, `ultra_recovery.h`, `tests/ultra/startup.cpp`):
+  - Capped the cold-boot pre-`0x331` blind prime window from 60 s to **10 s (`EAP_NR_BOOT_BLIND_MS`)**;
+  - After a `>= 6 s` sleep gap, requires `>= 2` stock `0x331` frames within 2.5 s before resuming continuous 20 Hz `eapNrTick()` replay so single-frame sleep checks cannot trigger wake loops;
+  - Added `gate` (`0=off / 1=stock / 2=boot_prime / 3=sleep_blocked`) and `gateName` to `/api/service-mode/stats`.
+- **Infinite-Range Summon (`0x309 → 0x3DB`) Partial-Wake Direct CHASSIS TX (#5)** (`summon_range_unlock.h`, `tests/ultra/startup.cpp`):
+  - Removed the `p4CanAllRunning()` requirement so `0x3DB` transmits directly on `P4_CHASSIS` even while `PARTY` CAN is still asleep during remote Summon wake on X170, and increased barrier mutex wait from `0` to `1 ms`.
+- **Dual ESP32-C5 & ESP32-C6 OTA Release Binaries**: Shipped verified 32 MB Flash zh-CN OTA binaries for both C5 and C6 wireless co-processors.
+
+---
+
 ## `v3.48.4-Ultra` — 2026-12-19
 
 ### 中文

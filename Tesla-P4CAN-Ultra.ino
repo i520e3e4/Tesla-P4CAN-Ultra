@@ -79,7 +79,7 @@
 #include "text_format_arduino.h"
 #include "json_writer_arduino.h"
 
-#define FW_VERSION "v3.48.4-Ultra"
+#define FW_VERSION "v3.48.5-Ultra"
 
 #include "continuous_ap_fsm_pure.h"
 #include "p4can_core_state.h"

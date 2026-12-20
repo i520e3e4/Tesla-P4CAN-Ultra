@@ -3,7 +3,7 @@
 > **Freedom404** · Developer: **lipanlp**
 > 基于 **ESP32-P4 + 3× SN65HVD230（原生三路 TWAI CAN）** 的特斯拉车控、行车仪表与辅助驾驶增强固件。
 
-当前版本：**`v3.48.4-Ultra`**　｜　[更新日志 (CHANGELOG)](CHANGELOG.md) · [中文离线演示](zh-CN/dashboard_demo.zh-CN.html) · [Releases 下载](https://github.com/lipanlp/Tesla-P4CAN-Ultra/releases)
+当前版本：**`v3.48.5-Ultra`**　｜　[更新日志 (CHANGELOG)](CHANGELOG.md) · [中文离线演示](zh-CN/dashboard_demo.zh-CN.html) · [Releases 下载](https://github.com/lipanlp/Tesla-P4CAN-Ultra/releases)
 
 ---
 
@@ -59,8 +59,10 @@
 ## 快速上手与固件刷写
 
 ### 1. 直接网页 OTA 升级（推荐）
-- **最新正式版（首页 2×4 八快捷入口全尺寸优化 + 彻底修复 OTA 选文件假断开/BLE 冲突/失败自动重启 + 氛围灯 9 项独立联动配色 + 离车泊入修复）**：[firmware/Tesla-P4CAN-Ultra-v3.48.4-zhCN-C5-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.4-zhCN-C5-ota.bin)（适用于 **ESP32-P4 REV3.X + ESP32-C5 / 32 MB Flash**）
-- **历史对照包**：[firmware/Tesla-P4CAN-Ultra-v3.48.3-zhCN-C5-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.3-zhCN-C5-ota.bin)
+- **最新正式版（离车泊入全链路修复 + 12V 常电休眠防唤醒加固 + 召唤远程唤醒底盘直发修复）**：
+  - **ESP32-C5 版**：[firmware/Tesla-P4CAN-Ultra-v3.48.5-zhCN-C5-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.5-zhCN-C5-ota.bin)（适用于 **ESP32-P4 REV3.X + ESP32-C5 / 32 MB Flash**）
+  - **ESP32-C6 版**：[firmware/Tesla-P4CAN-Ultra-v3.48.5-zhCN-C6-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.5-zhCN-C6-ota.bin)（适用于 **ESP32-P4 REV3.X + ESP32-C6 / 32 MB Flash**）
+- **历史对照包**：[firmware/Tesla-P4CAN-Ultra-v3.48.4-zhCN-C5-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.4-zhCN-C5-ota.bin)
 - **刷写步骤**：
   1. 车辆挂 P 挡，手机连接模块默认热点 `P4-CAN-XXXX`；
   2. 浏览器访问 `http://192.168.4.1`；

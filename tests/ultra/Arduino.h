@@ -37,7 +37,8 @@ struct {uint32_t epoch;} canTxBarrierState={1};
 uint32_t canTxEpochSnapshot(){return held?0:canTxBarrierState.epoch;}
 struct CanFrame {uint32_t can_id; uint8_t bus,can_dlc,data[8];};
 static int countTx=0,rc=2;
-int p4CanSendFrame(const CanFrame*){assert(held);++countTx;return rc;}
+static CanFrame lastTxFrame={};
+int p4CanSendFrame(const CanFrame* f){assert(held);++countTx;if(f)lastTxFrame=*f;return rc;}
 static bool failOpen=false,failWrite=false;
 struct Preferences{
  bool begin(const char*,bool){return !failOpen;}

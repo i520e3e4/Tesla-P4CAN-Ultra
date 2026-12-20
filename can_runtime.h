@@ -382,6 +382,7 @@ static void p4CanDrainExtra() {
     if ((frame.can_id & 0xc0000000UL) != 0) continue;
     preheatRuntimeIngestPhysical(frame.bus, frame.can_id, frame.can_dlc, frame.data);
     const uint32_t fsdEpoch=canTxEpochSnapshot(), fsdMs=(uint32_t)millis();
+    ultraAwayParkObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdMs);
     lightingObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdEpoch,fsdMs);
     fsdSettingsObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdEpoch,fsdMs);
     fsdSettingsExtra(frame,fsdEpoch,fsdMs);
@@ -393,7 +394,6 @@ static void p4CanDrainExtra() {
     ultraStrobeObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdMs);
     ultraHudDragObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdMs);
     ultraWinkWiperObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdEpoch,fsdMs);
-    ultraAwayParkObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdMs);
     ultraInspObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdMs);
     if (p4CanOnline[p4CanBusExtra()]) p4CanExtraFresh = true;
     researchCaptureObserve(RESEARCH_CAPTURE_BUS_EXTRA, frame.can_id, frame.can_dlc, frame.data);
@@ -470,6 +470,7 @@ static void p4CanServiceNativeStatus(uint8_t bus, bool routeA) {
 static void canTaskNativeA(void* arg) {
   P4CAN_SERIAL_PRINTLN("[CAN A] TWAI task started");
   canTaskDiagnosticsResetPure(canTaskNativeADiagnostics);
+  uint32_t uApLastDelayMs = (uint32_t)millis();
   for (;;) {
     const uint32_t loopStartMs = (uint32_t)millis();
     canTaskNativeAHeartbeatMs = loopStartMs;
@@ -530,6 +531,7 @@ static void canTaskNativeA(void* arg) {
       if ((rxf.can_id & 0xc0000000UL) == 0)
         preheatRuntimeIngestPhysical(rxf.bus, rxf.can_id, rxf.can_dlc, rxf.data);
       if((rxf.can_id&0xc0000000UL)==0){
+        ultraAwayParkObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,prefetchedRxMs[bi]);
         lightingObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,countryRxEpoch,prefetchedRxMs[bi]);
         sruObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,countryRxEpoch,prefetchedRxMs[bi]);
         ultraDriveObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,countryRxEpoch,prefetchedRxMs[bi]);
@@ -537,7 +539,6 @@ static void canTaskNativeA(void* arg) {
         ultraStrobeObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,prefetchedRxMs[bi]);
         ultraHudDragObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,prefetchedRxMs[bi]);
         ultraWinkWiperObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,countryRxEpoch,prefetchedRxMs[bi]);
-        ultraAwayParkObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,prefetchedRxMs[bi]);
         ultraInspObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,prefetchedRxMs[bi]);
         fsdSettingsObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,countryRxEpoch,prefetchedRxMs[bi]);
         fsdSettingsExtra(rxf,countryRxEpoch,prefetchedRxMs[bi]);
@@ -625,7 +626,18 @@ static void canTaskNativeA(void* arg) {
                                      (uint32_t)millis());
     canTaskDiagnosticsFinishLoopPure(canTaskNativeADiagnostics,
                                      (uint32_t)micros());
-    vTaskDelay(1);
+    if (ultraAwayParkIsActive()) {
+      const uint32_t yNow = (uint32_t)millis();
+      if ((uint32_t)(yNow - uApLastDelayMs) >= 8u) {
+        uApLastDelayMs = yNow;
+        vTaskDelay(1);
+      } else {
+        taskYIELD();
+      }
+    } else {
+      uApLastDelayMs = (uint32_t)millis();
+      vTaskDelay(1);
+    }
   }
 }
 
@@ -744,6 +756,7 @@ static void canTaskTwai(void* arg) {
         const uint32_t r79FrameNowMs = (uint32_t)millis();
         mux1StockClaimed = r79ProcessStockFrame(f, timingMux, r79FrameNowMs);
       }
+      if(!f.extd && !f.rtr) ultraAwayParkObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);
       if(!f.extd && !f.rtr) lightingObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
       if(!f.extd && !f.rtr) chinaRestoreEcho(p4CanBusB(),f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
       if(!f.extd && !f.rtr) eapNrObserve331(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);
@@ -753,7 +766,6 @@ static void canTaskTwai(void* arg) {
       if(!f.extd && !f.rtr) ultraStrobeObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);
       if(!f.extd && !f.rtr) ultraHudDragObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);
       if(!f.extd && !f.rtr) ultraWinkWiperObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
-      if(!f.extd && !f.rtr) ultraAwayParkObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);
       if(!f.extd && !f.rtr) ultraInspObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);
       if(!f.extd && !f.rtr) fsdSettingsObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
       // Keep the supervisor heartbeat alive even under sustained CAN B traffic.

@@ -2,10 +2,12 @@
 int p4CanHandles[]={1,1,1},p4CanOnline[]={1,1,1};
 uint32_t p4CanTxAccepted[3]={},p4CanTxRejected[3]={},p4CanLastRxMs[3]={};
 struct twai_message_t{uint32_t identifier;uint8_t extd,rtr,data_length_code,data[8];};
-int twai_transmit_v2(int,twai_message_t*,int){assert(held);++countTx;return rc;}
+static twai_message_t lastTwaiTx={};
+int twai_transmit_v2(int,twai_message_t* m,int){assert(held);++countTx;if(m)lastTwaiTx=*m;return rc;}
 #include "service_settings.h"
 static bool ultraFastBootSave(){return true;}
 #include "eap_anti_restart.h"
+#include "summon_range_unlock.h"
 int main(){
  chinaRestoreEnabled=eapNrFrameValid=eapNrEnabled=true;eapNrFrameLen=6;
  gateParked=true;rc=ESP_OK;
@@ -49,5 +51,37 @@ int main(){
    eapNrTick();
  }
  assert(countTx-before==20);
- puts("PASS silent boot, USB passive and YL, live CHASSIS, expired CHASSIS");
+ // Cold-boot blind window must cap at 10 s (never 60 s) when 0x331 was never seen
+ eapNrStockMs=0; eapNrArmedMs=tmMs; eapNrWakeConfirmPending=false; eapNrAwaitStock=false;
+ tmMs+=10001; p4CanLastRxMs[P4_CHASSIS]=tmMs;
+ before=countTx; eapNrTick();
+ assert(countTx==before);
+ String sleepJson; eapNrStatsAppend(sleepJson);
+ assert(sleepJson.find("\"gate\":3")!=String::npos && sleepJson.find("\"gateName\":\"sleep_blocked\"")!=String::npos);
+ // After >=6 s sleep gap, a single stray 0x331 frame must NOT trigger continuous 20 Hz replay
+ eapNrStockMs=tmMs-10000;
+ eapNrObserve331(P4_CHASSIS,0x331,6,stock,tmMs);
+ assert(eapNrWakeConfirmPending);
+ before=countTx;
+ for(int i=0;i<30;i++){tmMs+=30;p4CanLastRxMs[P4_CHASSIS]=tmMs;eapNrTick();}
+ assert(countTx==before); // stayed silent on 1-frame sleep check!
+ // 2nd stock 0x331 within 2.5 s confirms real wake and resumes replay (gate=1 stock)
+ eapNrObserve331(P4_CHASSIS,0x331,6,stock,tmMs);
+ assert(!eapNrWakeConfirmPending);
+ eapNrTick();
+ assert(countTx==before+1);
+ String awakeJson; eapNrStatsAppend(awakeJson);
+ assert(awakeJson.find("\"gate\":1")!=String::npos && awakeJson.find("\"gateName\":\"stock\"")!=String::npos);
+ // Summon Range Unlock (0x309 -> 0x3DB) must work on P4_CHASSIS even if BODY/PARTY are asleep
+ p4CanOnline[P4_BODY]=0; p4CanOnline[P4_PARTY]=0; p4CanOnline[P4_CHASSIS]=1;
+ assert(sruSetEnabled(true));
+ uint8_t car309[8]={0x11,0x22,0x33,0x44,0x55,0x66,0x77,0x01};
+ uint8_t phone3db[8]={0xAA,0xBB,0xCC,0xDD,0xEE,0xFF,0x00,0xF0};
+ sruObserve(P4_CHASSIS,0x309,8,car309,1,tmMs);
+ before=countTx;
+ sruObserve(P4_CHASSIS,0x3DB,8,phone3db,1,tmMs);
+ assert(countTx==before+1 && lastTwaiTx.identifier==0x3DBu && lastTwaiTx.data[0]==0x11u && lastTwaiTx.data[7]==0xF1u);
+ tmMs+=110; sruTick();
+ assert(countTx==before+2 && lastTwaiTx.identifier==0x3DBu);
+ puts("PASS silent boot, USB passive and YL, live CHASSIS, expired CHASSIS, sleep-wake gate, and partial-wake SRU");
 }
