@@ -6407,16 +6407,26 @@ static void httpBlinkATxMode() {
 static String homeFastSnapshotToJson() {
   const uint32_t now = (uint32_t)millis();
 
-  bool apActive, noaRaw, dasValid;
-  uint8_t dasState4;
+  bool apActive, noaRaw, dasValid, alcValid;
+  uint8_t dasState4, alcState;
   ApDisplayHoldPure apDisplayHoldLocal;
   portENTER_CRITICAL(&stateMux);
   apActive = gateAPActive;
   noaRaw = gateNOAActive;
   dasValid = dasAutopilotStateValid;
   dasState4 = dasAutopilotState4;
+  alcValid = dasAutoLaneChangeStateValid;
+  alcState = dasAutoLaneChangeState;
   apDisplayHoldLocal = apDisplayHold;
   portEXIT_CRITICAL(&stateMux);
+  bool roadFresh = false, roadHighway = false, roadNav = false, roadRamp = false;
+  portENTER_CRITICAL(&roadContextMux);
+  roadFresh = roadContextValid && roadContextLastRxMs != 0 &&
+              (uint32_t)(now - roadContextLastRxMs) <= ROAD_CONTEXT_FRESH_MS;
+  roadHighway = roadFresh && roadContextControlledAccess;
+  roadNav = roadFresh && roadContextNavRouteActive;
+  roadRamp = roadFresh && (roadContextLeftOffRamp || roadContextRightOffRamp);
+  portEXIT_CRITICAL(&roadContextMux);
   const bool canReinitializing = canSubsystemBusy;
   const ApDisplayValuePure apDisplay = apDisplayResolvePure(
       apDisplayHoldLocal, dasValid, dasState4, canReinitializing, now);
@@ -6471,10 +6481,11 @@ static String homeFastSnapshotToJson() {
   twai_status_info_t twaiHome = {};
   const bool twaiHomeOk = p4CanReadBStatusForWeb(&twaiHome) == ESP_OK;
 
-  String j; j.reserve(820);
+  String j; j.reserve(960);
   JsonWriterArduino jw(j);
   jw.beginObject("nag");
   jw.fixed("torque", (int32_t)nagRealTorqueCenti, 2u);
+  jw.boolean("torqueValid", nagRxFrames > 0);
   jw.u32("handsOnState", nagHomeCtx.handsOnState);
   jw.boolean("stoppedGate", nagStoppedGate);
   jw.boolean("stopCarrierActive", nagStopCarrierActive);
@@ -6494,6 +6505,12 @@ static String homeFastSnapshotToJson() {
   jw.u32("dasState", dasState4);
   jw.boolean("displayStateValid", apDisplay.valid);
   jw.u32("displayState", apDisplay.state);
+  jw.boolean("alcValid", alcValid);
+  jw.u32("alcState", alcState);
+  jw.boolean("roadValid", roadFresh);
+  jw.boolean("roadHighway", roadHighway);
+  jw.boolean("roadNav", roadNav);
+  jw.boolean("roadRamp", roadRamp);
   jw.boolean("canReinitializing", canReinitializing);
   jw.endObject();
   jw.beginObject("summon");

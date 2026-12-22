@@ -3,7 +3,7 @@
 > **Freedom404** · Developer: **lipanlp**
 > 基于 **ESP32-P4 + 3× SN65HVD230（原生三路 TWAI CAN）** 的特斯拉车控、行车仪表与辅助驾驶增强固件。
 
-当前版本：**`v3.48.5-Ultra`**　｜　[更新日志 (CHANGELOG)](CHANGELOG.md) · [中文离线演示](zh-CN/dashboard_demo.zh-CN.html) · [Releases 下载](https://github.com/lipanlp/Tesla-P4CAN-Ultra/releases)
+当前版本：**`v3.48.6-Ultra`**　｜　[更新日志 (CHANGELOG)](CHANGELOG.md) · [中文离线演示](zh-CN/dashboard_demo.zh-CN.html) · [Releases 下载](https://github.com/lipanlp/Tesla-P4CAN-Ultra/releases)
 
 ---
 
@@ -32,7 +32,7 @@
 ## 核心功能
 
 ### 1. 全新中文首页与快捷导航
-- **行车仪表总览**：集中显示实时车速、P/R/N/D 挡位、驾驶模式、剩余电量、即时充放电功率（蓝放绿充）与当前辅助驾驶状态，点击直达 **全屏 OLED HUD** 或 **电池健康体检**。
+- **行车仪表与辅助驾驶实时状态卡**：集中显示实时车速、P/R/N/D 挡位、驾驶模式、剩余电量、即时充放电功率（蓝放绿充），以及直读 `0x399 / 0x370 / 0x238` 的 **辅助驾驶实时状态卡**（状态徽标、动态行车提示、当前路段、变道状态与方向盘扭矩），点击直达 **全屏 OLED HUD**、**电池健康体检** 或 **辅助驾驶配置**。
 - **首页电池预热控制**：直接查看电池包均温、调节停止温度并一键启停；首页与详情页共用设备反馈，区分「等待车辆信号 / 等待加热反馈 / 加热中」，杜绝重复提交与旧回包覆盖。
 - **自定义常用功能（2×4 八快捷入口）**：默认提供 **氛围灯 / 加速计时 / 自动驾驶 / 进阶设置 / 动力模式 / 眨眼雨刮 / 远光频闪 / 离车泊入** 8 项双排快捷入口，支持按车型自定义排序与编辑；顶部全局搜索支持中文名、旧名称与缩写模糊定位。
 
@@ -59,10 +59,10 @@
 ## 快速上手与固件刷写
 
 ### 1. 直接网页 OTA 升级（推荐）
-- **最新正式版（离车泊入全链路修复 + 12V 常电休眠防唤醒加固 + 召唤远程唤醒底盘直发修复）**：
-  - **ESP32-C5 版**：[firmware/Tesla-P4CAN-Ultra-v3.48.5-zhCN-C5-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.5-zhCN-C5-ota.bin)（适用于 **ESP32-P4 REV3.X + ESP32-C5 / 32 MB Flash**）
-  - **ESP32-C6 版**：[firmware/Tesla-P4CAN-Ultra-v3.48.5-zhCN-C6-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.5-zhCN-C6-ota.bin)（适用于 **ESP32-P4 REV3.X + ESP32-C6 / 32 MB Flash**）
-- **历史对照包**：[firmware/Tesla-P4CAN-Ultra-v3.48.4-zhCN-C5-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.4-zhCN-C5-ota.bin)
+- **最新正式版（首页辅助驾驶实时状态卡 + 整页排版精修，含全部离车泊入与休眠防唤醒修复）**：
+  - **ESP32-C5 版**：[firmware/Tesla-P4CAN-Ultra-v3.48.6-zhCN-C5-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.6-zhCN-C5-ota.bin)（适用于 **ESP32-P4 REV3.X + ESP32-C5 / 32 MB Flash**）
+  - **ESP32-C6 版**：[firmware/Tesla-P4CAN-Ultra-v3.48.6-zhCN-C6-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.6-zhCN-C6-ota.bin)（适用于 **ESP32-P4 REV3.X + ESP32-C6 / 32 MB Flash**）
+- **历史对照包**：[v3.48.5 C5](firmware/Tesla-P4CAN-Ultra-v3.48.5-zhCN-C5-ota.bin) · [v3.48.5 C6](firmware/Tesla-P4CAN-Ultra-v3.48.5-zhCN-C6-ota.bin)
 - **刷写步骤**：
   1. 车辆挂 P 挡，手机连接模块默认热点 `P4-CAN-XXXX`；
   2. 浏览器访问 `http://192.168.4.1`；

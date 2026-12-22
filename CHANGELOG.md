@@ -5,6 +5,33 @@
 
 ---
 
+## `v3.48.6-Ultra` — 2026-12-23
+
+### 中文
+- **首页「辅助驾驶」实时行车状态卡与整页排版精修**（`web_api.h` / `zh-CN/dashboard_source.zh-CN.html` / `zh-CN/dashboard_demo.zh-CN.html` / `index_html.h` / `tests/test_vehicle_overview.js`）：
+  - **顶部「辅助驾驶」扩充为纯实车行车状态卡**：彻底移除参数开关类显示，直接读取车端 CAN `0x399` / `0x370` / `0x238` 实时遥测；状态徽标实时显示 `未开启 / 自动转向 / 自动转向受限 / NOA 导航 / FSD / 正在退出 / 故障`（激活时柔绿高亮，受限或触发手握告警时切琥珀提醒色）；
+  - **动态行车提示行 + 三栏实车遥测**：
+    - **当前路段**（`0x238`）：`高速导航` / `高速/快速路` / `城市导航` / `城市道路` / `临近匝道`；
+    - **变道状态**（`0x399`）：`双侧可变` / `左侧可变` / `右侧可变` / `左变道中` / `右变道中` / `驶出高速` / `车道保持` / `侧方有车` / `实线禁止` / `未介入`；
+    - **方向盘扭矩**（`0x370`）：实时等宽数值读数（如 `+0.35 Nm` / `0.00 Nm`）；
+    - `web_api.h` 的 `homeFastSnapshotToJson()` 补齐 `alcValid / alcState / roadValid / roadHighway / roadNav / roadRamp / torqueValid` 实时字段，零额外轮询开销。
+  - **全屏上下留白与节奏重整**：取消白色底板居中造成的顶部大空额，将「电池预热」卡片紧贴底板顶部同心圆角上移；放宽竖屏断点让 `390×736` 使用标准 `50px` 轻盈无套框 4×2 图标并配合 `flex: 1 + align-content: space-evenly` 均匀填满下半区，消除底部空洞；折叠屏展开（`717×512`）与横屏（`844×390`）左右双栏顶部对齐更工整；
+  - 全部 **9 种分辨率 × 深/浅双主题（18 组渲染）** 及 **5 款车型 × 38 个面板** 通过 Playwright 自动化验收，并同步更新 README 首页截图与离线演示。
+- **同步发布 ESP32-C5 与 ESP32-C6 双版本官方 OTA 固件**（均为 ESP32-P4 REV3.X + 32 MB Flash 中文版）。
+
+### English
+- **Home Live Autopilot Driving-Status Card & Full-Viewport Rhythm Polish** (`web_api.h`, `zh-CN/dashboard_source.zh-CN.html`, `zh-CN/dashboard_demo.zh-CN.html`, `index_html.h`, `tests/test_vehicle_overview.js`):
+  - **Expanded Live Autopilot Card (Zero Setting Switches)**: Replaced the single-line Autopilot row with a rich live driving telemetry card fed directly by vehicle CAN frames (`0x399`, `0x370`, `0x238`), featuring live phase badge (soft green when active, amber highlight on warnings/restrictions), contextual live driving hint line, and a 3-column telemetry strip:
+    - **Road Context (`0x238`)**: Highway Nav / Highway / City Nav / City Road / Off-Ramp;
+    - **Lane Change (`0x399`)**: Both Open / Left Open / Right Open / Changing Left / Changing Right / Exiting Highway / Lane Keep / Obstacle / Solid Line / Standby;
+    - **Steering Torque (`0x370`)**: Live tabular readout in `Nm`;
+    - Added `alcValid`, `alcState`, `roadValid`, `roadHighway`, `roadNav`, `roadRamp`, and `torqueValid` to `homeFastSnapshotToJson()` with zero extra HTTP polling.
+  - **Balanced Top-to-Bottom Layout Rhythm**: Anchored the Battery Preheat card tightly to the top rounded edge of the white deck (eliminating the empty top gap), kept clean unboxed 4×2 shortcut icons at `50px` on standard `390×736+` viewports, and distributed the 2×4 icon rows evenly across the lower deck (`flex: 1; align-content: space-evenly`) to remove dead bottom whitespace across portrait phones, Duo unfolded (`717×512`), landscape (`844×390`), and tablet (`768×1024`).
+  - Verified across all **9 viewports × 2 themes** and **5 vehicle profiles × 38 panels** via Playwright; updated README screenshots and offline demo.
+- **Dual ESP32-C5 & ESP32-C6 OTA Release Binaries**: Shipped verified 32 MB Flash zh-CN OTA binaries for both C5 and C6 wireless co-processors.
+
+---
+
 ## `v3.48.5-Ultra` — 2026-12-21
 
 ### 中文

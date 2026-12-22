@@ -46,7 +46,7 @@ for(let i=1;i<=3;i++)Object.assign(traffic,{
       if(p==='/api/features/status')json={...json,s3xy:enabled,preheatSupported:supported,pedalMapSupported:true,apDriveProfileSupported:true};
       if(p==='/api/nag/config')json={...json,mode:7,method:0,torque:[],hoRatePct:50,burstMs:100,pauseMs:100};
       if(p==='/api/snapshot')json={
-        fast:{nag:{torque:0},blink:{dasStateValid:true,dasState:5},summon:{},r79:{gearName:'P'},cantraffic:traffic},
+        fast:{nag:{torque:0.35,torqueValid:true,handsOnState:1},blink:{dasStateValid:true,dasState:5,alcValid:true,alcState:8,roadValid:true,roadHighway:true,roadNav:true},summon:{},r79:{gearName:'P'},cantraffic:traffic},
         slow:{s3xy:{bluetoothEnabled:enabled,pairedCount:2,connectedCount:2}},
         board:{tempValid:true,chipTempC:42.1,thermalLevel:0},system:{fwVersion:'3.48.1-Ultra-rc1'}
       };
@@ -96,6 +96,9 @@ for(let i=1;i<=3;i++)Object.assign(traffic,{
     const waitText=(id,value)=>page.waitForFunction(([k,v])=>document.getElementById(k).textContent===v,[id,value]);
     await waitText('heatAvg','12.5');
     await waitText('aAp','NOA 导航');
+    assert.equal(await page.locator('#aApRoad').textContent(),'高速导航');
+    assert.equal(await page.locator('#aApLane').textContent(),'双侧可变');
+    assert.equal(await page.locator('#aApTorque').textContent(),'+0.35 Nm');
     assert.deepEqual(await page.locator('#aPins button').evaluateAll(es=>es.map(e=>e.textContent)),
       ['氛围灯','加速计时','自动驾驶','进阶设置','动力模式','眨眼雨刮','远光频闪','离车泊入']);
     assert.equal(await page.locator('#aHealth,#aDelta,main[data-page=home] .aSystem').count(),0);

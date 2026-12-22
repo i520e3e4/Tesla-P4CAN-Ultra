@@ -723,6 +723,7 @@ body.p4-2027 .aRound{width:44px;height:44px;display:inline-grid;place-items:cent
 body.p4-2027 .aAction{gap:5px;min-height:44px;font-size:13px;font-weight:500;color:var(--aSub)}
 body.p4-2027 .page{padding:calc(var(--aTop) + 10px + env(safe-area-inset-top)) 17px calc(var(--aBottom) + 26px + env(safe-area-inset-bottom))}
 body.p4-2027 .page[data-page="home"]{background:var(--aPanel);padding:calc(var(--aTop) + env(safe-area-inset-top)) 0 calc(var(--aBottom) + env(safe-area-inset-bottom))}
+body.p4-2027 .page[data-page="home"].active{display:flex;flex-direction:column;min-height:100vh;min-height:100dvh}
 body.p4-2027 .pageTitle{font-size:27px;font-weight:660;margin:9px 4px 20px;line-height:1.2;letter-spacing:-.7px}
 .aSystem,#aAssist{border-radius:18px;background:var(--aSoft)}
 .aSystem{padding:11px 10px}
@@ -840,58 +841,88 @@ body.p4-2027 :is(.card,.aDeck,.panel,.page) .toggle input:checked+.track:after{b
 .uAmbSyncColor:active{transform:scale(.92)}
 
 /* Driving instruments and instantaneous pack power. */
-.aCar{padding:0 var(--aPad) 40px;background:linear-gradient(150deg,var(--aStart),var(--aEnd) 70%,var(--aStart))}
-.driveGrid,.driveSide,.driveMeter,.driveSpeed,.aState,.driveHud,.driveAssist,.drivePower,.heatTitle,.heatParams{display:flex;align-items:center}
-.driveGrid{min-height:124px;justify-content:space-between}
+.aCar{flex:0 0 auto;display:flex;flex-direction:column;justify-content:center;padding:clamp(6px,1.4dvh,18px) var(--aPad) clamp(26px,3.2dvh,34px);background:radial-gradient(circle at 86% 18%,color-mix(in srgb,var(--aBrand) 13%,transparent) 0%,transparent 56%),linear-gradient(155deg,var(--aStart) 0%,var(--aEnd) 68%,var(--aStart) 100%)}
+.driveGrid,.driveSide,.driveMeter,.driveSpeed,.aState,.driveHud,.driveAssistHead,.drivePower,.heatTitle,.heatParams{display:flex;align-items:center}
+.driveGrid{min-height:clamp(96px,12.5dvh,126px);justify-content:space-between}
 .driveSide,.driveMeter{flex-direction:column;align-items:flex-end;gap:8px}
 .driveMeter{align-items:flex-start}
 .driveSpeed{align-items:baseline;font:500 17px var(--aDigits);color:var(--aSub);gap:9px}
-.driveSpeed strong{font:600 clamp(54px,18vw,75px)/1 var(--aDigits);color:var(--aInk);letter-spacing:-.055em;font-variant-numeric:tabular-nums}
+.driveSpeed strong{font:650 clamp(56px,18vw,78px)/1 var(--aDigits);color:var(--aInk);letter-spacing:-.055em;font-variant-numeric:tabular-nums}
 .aState{font-size:13px;gap:8px;line-height:22px;color:var(--aSub)}
-.aState b{display:grid;place-items:center;width:21px;height:21px;border-radius:6px;font:600 13px var(--aDigits);background:var(--aInk);color:var(--aPanel)}
+.aState b{display:grid;place-items:center;width:22px;height:22px;border-radius:7px;font:650 13px var(--aDigits);background:var(--aInk);color:var(--aPanel)}
 .aState i{width:3px;height:3px;border-radius:50%;background:var(--aSub)}
-body.p4-2027 .aCharge{gap:6px;min-height:40px;font:600 18px var(--aDigits);letter-spacing:-.5px}
+body.p4-2027 .aCharge{gap:6px;min-height:40px;font:650 18px var(--aDigits);letter-spacing:-.5px}
 .aCharge .aIcon{color:var(--ok)}
 .aCharge[data-missing] .aIcon{color:var(--aSub)}
-body.p4-2027 .driveHud{min-height:42px;padding:0 13px;gap:6px;border-radius:13px;color:var(--aBrand);background:var(--aPanel);font-size:13px;font-weight:600}
-body.p4-2027 .driveAssist{width:100%;min-height:47px;margin-top:13px;gap:9px;padding:0 14px;color:var(--aSub);background:var(--aPanel);border-radius:14px;font-size:14px}
-body.p4-2027 .driveAssist[data-active]{color:#106448;background:#daf1e9}
-[data-theme="dark"] body.p4-2027 .driveAssist[data-active]{color:#7de3b3;background:#173937}
-.driveAssist strong{margin-left:auto;font-size:14px;font-weight:570}
-.aDeck{position:relative;background:var(--aPanel);border-radius:28px 28px 0 0;margin-top:-24px;padding:14px var(--aPad) 16px}
-.driveSide{gap:5px}
-body.p4-2027 .driveSide .aCharge{min-height:33px}
-.drivePower{font:500 13px/1.2 var(--aDigits);color:var(--aBrand);gap:4px;white-space:nowrap;align-items:baseline;min-height:23px}
+body.p4-2027 .driveHud{min-height:40px;padding:0 13px;gap:6px;border-radius:13px;color:var(--aBrand);background:var(--aPanel);border:1px solid color-mix(in srgb,var(--aBrand) 18%,var(--aLine));box-shadow:0 2px 10px -4px rgba(15,23,42,.12);font-size:13px;font-weight:600}
+body.p4-2027 .driveAssist{display:flex;flex-direction:column;align-items:stretch;text-align:left;width:100%;margin-top:clamp(10px,1.6dvh,18px);padding:11px 14px 10px;gap:7px;color:var(--aInk);background:var(--aPanel);border:1px solid color-mix(in srgb,var(--aLine) 80%,transparent);box-shadow:0 6px 18px -10px rgba(15,23,42,.14);border-radius:18px;font-size:14px}
+body.p4-2027 .driveAssist[data-active]{color:#0d563d;background:linear-gradient(180deg,#e4f7ef 0%,#daf1e9 100%);border-color:#98dfc4}
+[data-theme="dark"] body.p4-2027 .driveAssist[data-active]{color:#8ce8be;background:linear-gradient(180deg,#183f3b 0%,#143332 100%);border-color:#265b55}
+body.p4-2027 .driveAssist[data-warn]{color:#8a4504;background:linear-gradient(180deg,#fff7ea 0%,#feefd6 100%);border-color:#f3c47a}
+[data-theme="dark"] body.p4-2027 .driveAssist[data-warn]{color:#fcd34d;background:linear-gradient(180deg,#3d2b14 0%,#312210 100%);border-color:#6b4b1e}
+[data-theme="dark"] body.p4-2027 :is(.driveHud,.driveAssist){box-shadow:none}
+.driveAssistHead{gap:8px;width:100%;min-width:0}
+.driveAssistHead>.aIcon:first-child{color:var(--aBrand)}
+.driveAssist[data-active] .driveAssistHead>.aIcon:first-child{color:currentColor}
+.driveAssistTitle{font-size:15px;font-weight:650;white-space:nowrap}
+.driveAssistHead strong{margin-left:auto;font-size:12.5px;font-weight:650;padding:3px 9px;border-radius:999px;background:var(--aSoft);color:var(--aSub);white-space:nowrap}
+.driveAssist[data-active] .driveAssistHead strong{background:rgba(16,100,72,.14);color:currentColor}
+[data-theme="dark"] .driveAssist[data-active] .driveAssistHead strong{background:rgba(125,227,179,.16)}
+.driveAssistHead>.aIcon:last-child{color:var(--aSub);opacity:.72}
+.driveAssist[data-active] .driveAssistHead>.aIcon:last-child{color:currentColor}
+.driveAssistHint{display:block;font-size:12px;line-height:1.4;color:var(--aSub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.driveAssist[data-active] .driveAssistHint{color:color-mix(in srgb,currentColor 78%,transparent)}
+.driveAssistGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding-top:7px;border-top:1px solid color-mix(in srgb,var(--aLine) 78%,transparent)}
+.driveAssist[data-active] .driveAssistGrid{border-top-color:color-mix(in srgb,currentColor 18%,transparent)}
+.driveAssistCell{display:flex;flex-direction:column;gap:3px;min-width:0}
+.driveAssistCell em{font-style:normal;font-size:11px;line-height:1.2;color:var(--aSub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.driveAssist[data-active] .driveAssistCell em{color:color-mix(in srgb,currentColor 70%,transparent)}
+.driveAssistCell b{font-size:12.5px;font-weight:620;line-height:1.25;color:var(--aInk);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.driveAssist[data-active] .driveAssistCell b,.driveAssist[data-warn] .driveAssistCell b{color:currentColor}
+.driveAssistCell b[data-tone="good"]{color:#0b7a55}
+.driveAssistCell b[data-tone="warn"]{color:#c26a08}
+.driveAssistCell b[data-tone="bad"]{color:#dc2626}
+.driveAssistCell b[data-tone="ok"]{color:var(--aBrand)}
+.driveAssistCell b[data-tone="off"]{color:var(--aSub);font-weight:520}
+[data-theme="dark"] .driveAssistCell b[data-tone="good"]{color:#6ee7b7}
+[data-theme="dark"] .driveAssistCell b[data-tone="warn"]{color:#fbbf24}
+[data-theme="dark"] .driveAssistCell b[data-tone="bad"]{color:#f87171}
+.aDeck{flex:1 1 auto;display:flex;flex-direction:column;justify-content:flex-start;position:relative;background:var(--aPanel);border-radius:26px 26px 0 0;margin-top:-19px;padding:clamp(12px,1.8dvh,18px) var(--aPad) clamp(10px,1.6dvh,16px);box-shadow:0 -10px 30px -18px rgba(15,23,42,.14)}
+[data-theme="dark"] .aDeck{box-shadow:none;border-top:1px solid color-mix(in srgb,var(--aLine) 75%,transparent)}
+.driveSide{gap:4px}
+body.p4-2027 .driveSide .aCharge{min-height:32px}
+.drivePower{font:500 13px/1.2 var(--aDigits);color:var(--aBrand);gap:4px;white-space:nowrap;align-items:baseline;min-height:22px}
 .drivePower[data-in]{color:#07845c}
 [data-theme=dark] .drivePower[data-in]{color:#60dcb0}
-.drivePower strong{font-size:17px;letter-spacing:-.45px;font-weight:600;font-variant-numeric:tabular-nums}
+.drivePower strong{font-size:17px;letter-spacing:-.45px;font-weight:650;font-variant-numeric:tabular-nums}
 .drivePower small{font-size:12px}
 /* Preheat stays at a fixed location, including while a request is pending. */
-.heatCard{--heat:#dc6312;--heat-on:#913906;--heat-tint:#fff3e8;background:var(--aSoft);border-radius:19px;margin:2px 0 14px;padding:12px 15px 15px}
+.heatCard{flex:0 0 auto;--heat:#dc6312;--heat-on:#913906;--heat-tint:#fff3e8;background:var(--aSoft);border:1px solid color-mix(in srgb,var(--aLine) 82%,transparent);border-radius:20px;margin:0;padding:clamp(11px,1.6dvh,15px) 15px clamp(12px,1.7dvh,16px)}
 [data-theme=dark] .heatCard{--heat:#ffaf69;--heat-on:#ffba79;--heat-tint:#382b25}
-.heatCard[data-heating]{background:var(--heat-tint)}
-.heatTitle{flex:1;gap:7px;min-height:44px;text-align:left}
-.heatTitle strong{font-size:16px;white-space:nowrap;font-weight:600}
+.heatCard[data-heating]{background:var(--heat-tint);border-color:color-mix(in srgb,var(--heat) 32%,transparent)}
+.heatTitle{flex:1;min-width:0;gap:7px;min-height:42px;text-align:left}
+.heatTitle strong{font-size:16px;white-space:nowrap;font-weight:650}
 .heatTitle>.aIcon:first-child{color:var(--heat)}
 #heatState,.heatTitle>.aIcon:last-child,.heatGoal svg{font-size:12px;color:var(--aSub)}
 [data-heating] #heatState{color:var(--heat-on)}
-body.p4-2027 #heatAction{font-weight:600;font-size:14px;min-height:44px;border-radius:13px;min-width:94px;background:#245fe2;color:white;white-space:nowrap;padding-inline:12px}
+body.p4-2027 #heatAction{font-weight:600;font-size:13.5px;min-height:42px;border-radius:13px;min-width:90px;background:#245fe2;color:white;white-space:nowrap;padding-inline:14px;box-shadow:0 4px 12px -4px rgba(36,95,226,.36)}
 body.p4-2027 #heatAction[data-stop]{background:var(--heat-tint);color:var(--heat-on);box-shadow:inset 0 0 0 1px #ed9e5b70}
-body.p4-2027 #heatAction:disabled{cursor:default;opacity:.52}
-.heatParams{gap:17px;margin-top:12px;justify-content:space-between}
+body.p4-2027 #heatAction:disabled{cursor:default;opacity:.52;box-shadow:none}
+.heatParams{gap:16px;margin-top:12px;justify-content:space-between}
 .heatParams span{display:block;font-size:12px;color:var(--aSub);margin-bottom:5px}
-.heatParams strong{font:600 24px/1.08 var(--aDigits);letter-spacing:-.6px}
+.heatParams strong{font:650 24px/1.08 var(--aDigits);letter-spacing:-.6px}
 .heatParams small{font:500 14px var(--aDigits);margin-left:4px}
-.heatGoal{display:block;position:relative;min-height:46px;padding-right:22px;cursor:pointer}
+.heatGoal{display:block;position:relative;min-height:44px;padding-right:22px;cursor:pointer}
 .heatGoal .aIcon{position:absolute;right:0;top:calc(50% - 8px)}
 body.p4-2027 #homeHeatTarget{position:absolute;inset:0;width:100%;height:100%;display:block;opacity:0;cursor:pointer}
 .heatGoal:focus-within{outline:2px solid var(--aBrand);outline-offset:4px;border-radius:8px}
-.heatTrack{flex:1;background:var(--aLine);height:5px;border-radius:6px}
+.heatTrack{flex:1;background:var(--aLine);height:6px;border-radius:6px}
 .heatTrack i{display:block;width:0;height:100%;background:#8ba2be;border-radius:6px}
 [data-heating] .heatTrack i{background:var(--heat)}
-#homeHeatNote{margin:10px 0 0;color:var(--aSub);font-size:12px;line-height:1.45}
-.aPins{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));row-gap:16px;column-gap:4px;margin:10px -6px 0}
-body.p4-2027 .aPins button{display:flex;flex-direction:column;align-items:center;gap:7px;line-height:16px;font-size:12.5px;font-weight:520;text-align:center;min-width:0;padding:2px 0}
+#homeHeatNote{margin:8px 0 0;color:var(--aSub);font-size:12px;line-height:1.45}
+.aDeck>.aLine{flex:0 0 auto;margin-top:clamp(10px,1.8dvh,20px);margin-bottom:2px}
+.aPins{flex:1 1 auto;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-content:space-evenly;row-gap:clamp(10px,1.8dvh,22px);column-gap:4px;margin:0 -6px 0}
+body.p4-2027 .aPins button{display:flex;flex-direction:column;align-items:center;gap:6px;line-height:16px;font-size:12.5px;font-weight:520;text-align:center;min-width:0;padding:2px 0;background:none;border:0;border-radius:0}
 .aPins button{--tone:#2865eb}
 .aPins [data-go=ambient]{--tone:#8353e8}
 .aPins [data-go=timer]{--tone:#d85874}
@@ -903,86 +934,113 @@ body.p4-2027 .aPins button{display:flex;flex-direction:column;align-items:center
 .aPins [data-go=park]{--tone:#0ea5a4}
 .aPins [data-go=range]{--tone:#0284c7}
 .aPins [data-go=battery]{--tone:#10b981}
-.aPins button span{width:48px;height:48px;border-radius:15px;display:grid;place-items:center;color:var(--tone);background:var(--aTint);background:color-mix(in srgb,var(--tone) 10%,var(--aPanel))}
-[data-theme=dark] .aPins button span{color:color-mix(in srgb,var(--tone) 55%,white);background:color-mix(in srgb,var(--tone) 19%,var(--aPanel))}
+.aPins button span{width:50px;height:50px;border-radius:15px;display:grid;place-items:center;flex:0 0 auto;color:var(--tone);background:var(--aTint);background:color-mix(in srgb,var(--tone) 11%,var(--aPanel))}
+[data-theme=dark] .aPins button span{color:color-mix(in srgb,var(--tone) 58%,white);background:color-mix(in srgb,var(--tone) 20%,var(--aPanel))}
 .aPins button b{font:inherit;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 body.p4-2027 .aSystem,#aAssist{background:var(--aPanel)}
 #aAssist[hidden]{display:none!important}
 #aAssist .quickMini{background:var(--aSoft)}
 body.p4-2027 .globaltop .live:before{transition:none}
-@media(max-height:755px){
- .driveGrid{min-height:100px}
- .driveSpeed strong{font-size:58px}
- .driveSide{gap:3px}
- .aCar{padding-bottom:34px}
- body.p4-2027 .driveAssist{min-height:41px;margin-top:8px}
- .aDeck{margin-top:-20px;padding:10px var(--aPad) 10px}
- .heatCard{margin:0 0 10px;padding:9px 13px 11px}
- .heatParams{margin-top:7px}
+@media(max-height:690px){
+ .aCar{flex:0 0 auto;padding:6px var(--aPad) 26px}
+ .driveGrid{min-height:92px}
+ .driveSpeed strong{font-size:54px}
+ .driveSide{gap:2px}
+ body.p4-2027 .driveHud{min-height:35px}
+ body.p4-2027 .driveAssist{margin-top:8px;padding:10px 13px 9px;gap:6px;border-radius:15px}
+ .driveAssistHint{font-size:11.5px}
+ .driveAssistGrid{padding-top:6px}
+ .aDeck{margin-top:-17px;padding:12px var(--aPad) 10px}
+ .heatCard{margin:0;padding:10px 13px 11px;border-radius:17px}
+ .heatTitle{min-height:34px}
+ body.p4-2027 #heatAction{min-height:34px;font-size:13px;min-width:82px;padding-inline:11px}
+ .heatParams{margin-top:6px}
+ .heatParams strong{font-size:21px}
+ .heatGoal{min-height:36px}
+ .aDeck>.aLine{margin-top:10px;margin-bottom:2px}
  .aDeck .aLine h2{font-size:16px}
- body.p4-2027 .aDeck .aAction{min-height:34px}
- .aPins{margin-top:6px;row-gap:11px}
+ body.p4-2027 .aDeck .aAction{min-height:28px}
+ .aPins{row-gap:10px}
  body.p4-2027 .aPins button{gap:5px;font-size:12px;line-height:15px}
- .aPins button span{width:43px;height:43px;border-radius:13px}
+ .aPins button span{width:44px;height:44px;border-radius:13px}
 }
 @media(max-width:365px){
  .driveSpeed strong{font-size:48px}
  .driveSpeed{font-size:14px;gap:5px}
  .drivePower{font-size:12px}
  .drivePower strong{font-size:15px}
- .heatCard{padding-inline:11px}
+ body.p4-2027 .driveAssist{padding:10px 11px 9px}
+ .driveAssistTitle{font-size:14px}
+ .driveAssistCell em{font-size:10.5px}
+ .driveAssistCell b{font-size:12px}
+ .heatCard{padding-inline:12px}
  .heatTitle{gap:5px}
- .heatTitle strong{font-size:14px}
+ .heatTitle strong{font-size:14.5px}
  #heatState{font-size:11px}
  .heatTitle>.aIcon:last-child{display:none}
- body.p4-2027 #heatAction{min-width:82px;font-size:13px;padding-inline:8px}
- .heatParams{gap:12px}
+ body.p4-2027 #heatAction{min-width:78px;font-size:12.5px;padding-inline:9px}
+ .heatParams{gap:10px}
  body.p4-2027 .aPins button{font-size:11.5px}
 }
 @media(max-height:640px){
- :root{--aTop:46px;--aBottom:54px}
- .driveGrid{min-height:82px}
+ :root{--aTop:44px;--aBottom:52px}
+ .aCar{flex:0 0 auto;padding:4px var(--aPad) 24px}
+ .driveGrid{min-height:80px}
  .driveSpeed strong{font-size:48px}
- body.p4-2027 .driveHud{min-height:34px;font-size:12px;padding:0 10px}
- body.p4-2027 .driveAssist{margin-top:6px;min-height:36px;font-size:13px}
- .aCar{padding-bottom:26px}
- .aDeck{margin-top:-18px;padding:8px var(--aPad) 8px}
- .heatCard{margin:0 0 6px;padding:6px 11px 8px}
- .heatTitle{min-height:32px}
- body.p4-2027 #heatAction{min-height:32px;font-size:12.5px}
- .heatParams{margin-top:4px}
- .heatParams strong{font-size:20px}
- .heatGoal{min-height:36px}
+ body.p4-2027 .driveHud{min-height:32px;font-size:11.5px;padding:0 9px}
+ body.p4-2027 .driveAssist{margin-top:7px;padding:9px 11px 8px;gap:6px;border-radius:14px}
+ .driveAssistHint{font-size:11px}
+ .driveAssistGrid{padding-top:6px}
+ .driveAssistCell em{font-size:10px}
+ .driveAssistCell b{font-size:11.5px}
+ .aDeck{margin-top:-16px;padding:10px var(--aPad) 8px}
+ .heatCard{margin:0;padding:8px 12px 9px;border-radius:16px}
+ .heatTitle{min-height:30px}
+ .heatTitle strong{font-size:14.5px}
+ body.p4-2027 #heatAction{min-height:30px;font-size:12px;min-width:76px;border-radius:10px}
+ .heatParams{margin-top:5px}
+ .heatParams span{font-size:11px;margin-bottom:1px}
+ .heatParams strong{font-size:19px}
+ .heatGoal{min-height:34px}
+ .aDeck>.aLine{margin-top:9px;margin-bottom:2px}
  .aDeck .aLine h2{font-size:15px}
- body.p4-2027 .aDeck .aAction{min-height:28px;font-size:12px}
- .aPins{margin-top:4px;row-gap:7px}
- body.p4-2027 .aPins button{gap:4px;font-size:11.5px;line-height:14px}
- .aPins button span{width:36px;height:36px;border-radius:11px}
+ body.p4-2027 .aDeck .aAction{min-height:24px;font-size:12px}
+ .aPins{row-gap:9px}
+ body.p4-2027 .aPins button{gap:4px;font-size:11.5px;line-height:13px}
+ .aPins button span{width:38px;height:38px;border-radius:11px}
+ .aPins button span svg{width:19px;height:19px}
 }
 @media(max-height:580px){
  :root{--aTop:42px;--aBottom:50px}
- .driveGrid{min-height:74px}
+ .aCar{flex:0 0 auto;padding:3px var(--aPad) 20px}
+ .driveGrid{min-height:70px}
  .driveSpeed strong{font-size:42px}
- body.p4-2027 .driveSide .aCharge{min-height:26px;font-size:15px}
- body.p4-2027 .driveHud{min-height:30px;font-size:11.5px;padding:0 9px}
- body.p4-2027 .driveAssist{margin-top:4px;min-height:32px;font-size:12px}
- .aCar{padding-bottom:22px}
- .aDeck{margin-top:-15px;padding:6px var(--aPad) 6px}
- .heatCard{margin:0 0 5px;padding:5px 10px 6px}
+ body.p4-2027 .driveSide .aCharge{min-height:25px;font-size:14.5px}
+ .drivePower{min-height:19px;font-size:11.5px}
+ .drivePower strong{font-size:14.5px}
+ body.p4-2027 .driveHud{min-height:28px;font-size:11px;padding:0 8px}
+ body.p4-2027 .driveAssist{margin-top:5px;padding:7px 10px 7px;gap:4px;border-radius:13px}
+ .driveAssistHint{display:none}
+ .driveAssistGrid{padding-top:5px}
+ .aDeck{margin-top:-13px;padding:8px var(--aPad) 7px}
+ .heatCard{margin:0;padding:7px 11px 8px;border-radius:14px}
  .heatTitle{min-height:28px}
- body.p4-2027 #heatAction{min-height:28px;font-size:11.5px}
- .heatParams span{font-size:11px;margin-bottom:1px}
- .heatParams strong{font-size:18px}
- .heatGoal{min-height:32px}
+ .heatTitle strong{font-size:14px}
+ body.p4-2027 #heatAction{min-height:28px;font-size:11.5px;min-width:70px;padding-inline:8px}
+ .heatParams{margin-top:4px}
+ .heatParams span{font-size:10.5px;margin-bottom:0}
+ .heatParams strong{font-size:17px}
+ .heatGoal{min-height:30px}
+ .aDeck>.aLine{margin-top:7px;margin-bottom:2px}
  .aDeck .aLine h2{font-size:14px}
- body.p4-2027 .aDeck .aAction{min-height:24px;font-size:11.5px}
- .aPins{margin-top:3px;row-gap:5px}
+ body.p4-2027 .aDeck .aAction{min-height:22px;font-size:11px}
+ .aPins{row-gap:7px}
  body.p4-2027 .aPins button{gap:3px;font-size:11px;line-height:13px}
- .aPins button span{width:32px;height:32px;border-radius:9px}
+ .aPins button span{width:34px;height:34px;border-radius:10px}
  .aPins button span svg{width:17px;height:17px}
 }
 /* Foldable unfolded / Duo / tablet / wide-screen responsive layout.
-   Keeps narrow phones (< 540px) 100% pixel-identical. */
+   Keeps narrow phones (< 540px) natural full-viewport layout. */
 @media(min-width:540px){
  :root{--aWideMax:min(920px,100%)}
  body.p4-2027 .app,
@@ -1000,39 +1058,51 @@ body.p4-2027 .globaltop .live:before{transition:none}
  body.p4-2027 .globaltop{background:var(--aBase);border-bottom:1px solid var(--aLine)}
  body.p4-2027 .page[data-page="home"]{
   background:var(--aBase);
-  padding:calc(var(--aTop) + 18px + env(safe-area-inset-top)) var(--aPad) calc(var(--aBottom) + 24px + env(safe-area-inset-bottom));
+  padding:calc(var(--aTop) + 14px + env(safe-area-inset-top)) var(--aPad) calc(var(--aBottom) + 16px + env(safe-area-inset-bottom));
  }
  body.p4-2027 .page[data-page="home"].active{
   display:grid;
   grid-template-columns:minmax(0,1.06fr) minmax(0,1fr);
-  gap:18px;
-  align-content:start;
+  gap:16px;
+  min-height:100vh;
+  min-height:100dvh;
+  align-content:stretch;
   align-items:stretch;
  }
  body.p4-2027 .page[data-page="home"] .aCar{
+  flex:none;
   border-radius:26px;
   padding:22px 22px 20px;
   border:1px solid var(--aLine);
   display:flex;
   flex-direction:column;
   justify-content:space-between;
-  gap:20px;
+  gap:16px;
  }
- body.p4-2027 .page[data-page="home"] .driveSpeed strong{font-size:clamp(54px,7.2vw,74px)}
+ body.p4-2027 .page[data-page="home"] .driveGrid{flex:1}
+ body.p4-2027 .page[data-page="home"] .driveAssist{margin-top:0}
+ body.p4-2027 .page[data-page="home"] .driveAssistHint{display:block}
+ body.p4-2027 .page[data-page="home"] .driveSpeed strong{font-size:clamp(54px,7.2vw,76px)}
  body.p4-2027 .page[data-page="home"] .aDeck{
+  flex:none;
   margin-top:0;
   border-radius:26px;
-  padding:18px 20px 20px;
+  padding:18px 20px 16px;
   border:1px solid var(--aLine);
+  box-shadow:none;
   display:flex;
   flex-direction:column;
   justify-content:flex-start;
  }
- body.p4-2027 .page[data-page="home"] .heatCard{margin:0 0 12px}
+ body.p4-2027 .page[data-page="home"] .heatCard{margin:0}
+ body.p4-2027 .page[data-page="home"] .aDeck>.aLine{margin-top:16px;margin-bottom:4px}
  body.p4-2027 .page[data-page="home"] .aPins{
+  flex:1 1 auto;
+  align-content:space-evenly;
   grid-template-columns:repeat(4,minmax(0,1fr));
-  margin:8px 0 0;
-  gap:8px;
+  margin:0 -4px 0;
+  row-gap:14px;
+  column-gap:4px;
  }
  body.p4-2027 .page[data-page="home"] .aPins button{
   flex-direction:column;
@@ -1040,11 +1110,12 @@ body.p4-2027 .globaltop .live:before{transition:none}
   align-items:center;
   text-align:center;
   gap:6px;
-  padding:10px 4px;
-  border-radius:15px;
-  background:var(--aSoft);
+  padding:2px 0;
+  border-radius:0;
+  background:none;
+  border:0;
  }
- body.p4-2027 .page[data-page="home"] .aPins button span{width:40px;height:40px;border-radius:12px;flex:0 0 auto}
+ body.p4-2027 .page[data-page="home"] .aPins button span{width:46px;height:46px;border-radius:14px;flex:0 0 auto}
  body.p4-2027 .page[data-page="home"] .aPins button b{font-size:12px;line-height:1.25}
  body.p4-2027 .page[data-page="features"] .aRows:not([hidden]){
   display:grid;
@@ -1070,29 +1141,78 @@ body.p4-2027 .globaltop .live:before{transition:none}
   padding-inline:24px;
  }
 }
-@media(min-width:640px) and (max-height:560px){
- :root{--aTop:44px;--aBottom:50px;--aPad:14px}
+@media(min-width:640px) and (min-height:800px) and (orientation:portrait){
+ body.p4-2027 .page[data-page="home"].active{
+  grid-template-columns:1fr;
+  grid-template-rows:minmax(310px,.44fr) 1fr;
+  gap:18px;
+ }
+ body.p4-2027 .page[data-page="home"] .aCar{padding:26px 30px 24px}
+ body.p4-2027 .page[data-page="home"] .driveSpeed strong{font-size:88px}
+ body.p4-2027 .page[data-page="home"] .driveAssist{padding:16px 20px 15px;gap:11px;border-radius:20px}
+ body.p4-2027 .page[data-page="home"] .driveAssistTitle{font-size:16px}
+ body.p4-2027 .page[data-page="home"] .driveAssistHint{font-size:13px}
+ body.p4-2027 .page[data-page="home"] .driveAssistCell em{font-size:12px}
+ body.p4-2027 .page[data-page="home"] .driveAssistCell b{font-size:14px}
+ body.p4-2027 .page[data-page="home"] .aDeck{padding:24px 26px 20px}
+ body.p4-2027 .page[data-page="home"] .heatCard{margin:0;padding:19px 22px 21px}
+ body.p4-2027 .page[data-page="home"] .aDeck>.aLine{margin-top:24px;margin-bottom:6px}
+ body.p4-2027 .page[data-page="home"] .aPins{row-gap:22px;column-gap:12px}
+ body.p4-2027 .page[data-page="home"] .aPins button{gap:10px}
+ body.p4-2027 .page[data-page="home"] .aPins button span{width:60px;height:60px;border-radius:18px}
+ body.p4-2027 .page[data-page="home"] .aPins button span svg{width:28px;height:28px}
+ body.p4-2027 .page[data-page="home"] .aPins button b{font-size:14px}
+}
+@media(min-width:640px) and (max-height:560px) and (min-height:451px){
+ :root{--aTop:46px;--aBottom:52px;--aPad:16px}
+ body.p4-2027 .page[data-page="home"]{
+  padding-top:calc(var(--aTop) + 12px + env(safe-area-inset-top));
+  padding-bottom:calc(var(--aBottom) + 12px + env(safe-area-inset-bottom));
+ }
+ body.p4-2027 .page[data-page="home"].active{gap:14px}
+ body.p4-2027 .page[data-page="home"] .aCar{padding:18px 18px 16px;gap:12px;border-radius:22px}
+ body.p4-2027 .page[data-page="home"] .driveSpeed strong{font-size:62px}
+ body.p4-2027 .page[data-page="home"] .driveAssist{padding:11px 13px 10px;gap:7px;border-radius:16px}
+ body.p4-2027 .page[data-page="home"] .aDeck{padding:16px 16px 14px;border-radius:22px}
+ body.p4-2027 .page[data-page="home"] .heatCard{margin:0;padding:11px 14px 13px;border-radius:16px}
+ body.p4-2027 .page[data-page="home"] .aDeck>.aLine{margin-top:14px;margin-bottom:2px}
+ body.p4-2027 .page[data-page="home"] .aPins{row-gap:14px}
+ body.p4-2027 .page[data-page="home"] .aPins button{gap:5px}
+ body.p4-2027 .page[data-page="home"] .aPins button span{width:44px;height:44px;border-radius:13px}
+ body.p4-2027 .page[data-page="home"] .aPins button b{font-size:12px}
+}
+@media(min-width:640px) and (max-height:450px){
+ :root{--aTop:42px;--aBottom:48px;--aPad:14px}
  body.p4-2027 .page[data-page="home"]{
   padding-top:calc(var(--aTop) + 8px + env(safe-area-inset-top));
-  padding-bottom:calc(var(--aBottom) + 10px + env(safe-area-inset-bottom));
+  padding-bottom:calc(var(--aBottom) + 8px + env(safe-area-inset-bottom));
  }
  body.p4-2027 .page[data-page="home"].active{gap:10px}
  body.p4-2027 .page[data-page="home"] .aCar{padding:12px 14px;gap:8px;border-radius:20px}
- body.p4-2027 .page[data-page="home"] .driveGrid{min-height:82px}
+ body.p4-2027 .page[data-page="home"] .driveGrid{min-height:74px}
  body.p4-2027 .page[data-page="home"] .driveSpeed strong{font-size:48px}
+ body.p4-2027 .page[data-page="home"] .driveAssist{padding:8px 11px 7px;gap:5px;border-radius:14px}
+ body.p4-2027 .page[data-page="home"] .driveAssistHint{display:none}
+ body.p4-2027 .page[data-page="home"] .driveAssistGrid{padding-top:5px}
+ body.p4-2027 .page[data-page="home"] .driveAssistCell em{font-size:10px}
+ body.p4-2027 .page[data-page="home"] .driveAssistCell b{font-size:11.5px}
  body.p4-2027 .page[data-page="home"] .aDeck{padding:10px 12px;border-radius:20px}
- body.p4-2027 .page[data-page="home"] .heatCard{margin:0 0 6px;padding:8px 11px;border-radius:15px}
- body.p4-2027 .page[data-page="home"] .heatTitle{min-height:34px}
- body.p4-2027 .page[data-page="home"] #heatAction{min-height:34px;font-size:12.5px}
+ body.p4-2027 .page[data-page="home"] .heatCard{margin:0 0 8px;padding:8px 11px 9px;border-radius:14px}
+ body.p4-2027 .page[data-page="home"] .heatTitle{min-height:30px}
+ body.p4-2027 .page[data-page="home"] .heatTitle strong{font-size:14px}
+ body.p4-2027 .page[data-page="home"] #heatAction{min-height:30px;font-size:12px;min-width:72px;padding-inline:9px;border-radius:10px}
  body.p4-2027 .page[data-page="home"] .heatParams{margin-top:4px}
- body.p4-2027 .page[data-page="home"] .heatParams strong{font-size:19px}
- body.p4-2027 .page[data-page="home"] .aLine h2{font-size:14px}
- body.p4-2027 .page[data-page="home"] .aAction{min-height:28px;font-size:12px}
- body.p4-2027 .page[data-page="home"] .aPins{gap:6px;margin-top:4px}
- body.p4-2027 .page[data-page="home"] .aPins button{padding:6px 2px;gap:4px;border-radius:11px}
- body.p4-2027 .page[data-page="home"] .aPins button span{width:30px;height:30px;border-radius:9px}
+ body.p4-2027 .page[data-page="home"] .heatParams span{font-size:10.5px;margin-bottom:0}
+ body.p4-2027 .page[data-page="home"] .heatParams strong{font-size:18px}
+ body.p4-2027 .page[data-page="home"] .heatGoal{min-height:30px}
+ body.p4-2027 .page[data-page="home"] .aDeck>.aLine{margin-top:0;margin-bottom:5px}
+ body.p4-2027 .page[data-page="home"] .aLine h2{font-size:13.5px}
+ body.p4-2027 .page[data-page="home"] .aAction{min-height:22px;font-size:11.5px}
+ body.p4-2027 .page[data-page="home"] .aPins{row-gap:7px;margin-top:1px}
+ body.p4-2027 .page[data-page="home"] .aPins button{gap:3px}
+ body.p4-2027 .page[data-page="home"] .aPins button span{width:34px;height:34px;border-radius:10px}
  body.p4-2027 .page[data-page="home"] .aPins button span svg{width:17px;height:17px}
- body.p4-2027 .page[data-page="home"] .aPins button b{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ body.p4-2027 .page[data-page="home"] .aPins button b{font-size:11px}
 }
 </style>
 </head>
@@ -1259,7 +1379,20 @@ SOFTWARE.
     <button class="driveHud" data-go="hud"><svg class="aIcon" width="15" height="15" aria-hidden="true"><use href="#icoMaximize"/></svg>全屏 HUD</button>
    </div>
   </div>
-  <button class="driveAssist" data-go="assist"><svg class="aIcon" width="19" height="19" aria-hidden="true"><use href="#icoRoute"/></svg>辅助驾驶<strong id="aAp">等待数据</strong><svg class="aIcon" width="16" height="16" aria-hidden="true"><use href="#icoChevronRight"/></svg></button>
+  <button class="driveAssist" data-go="assist">
+   <span class="driveAssistHead">
+    <svg class="aIcon" width="19" height="19" aria-hidden="true"><use href="#icoRoute"/></svg>
+    <span class="driveAssistTitle">辅助驾驶</span>
+    <strong id="aAp">等待数据</strong>
+    <svg class="aIcon" width="16" height="16" aria-hidden="true"><use href="#icoChevronRight"/></svg>
+   </span>
+   <span class="driveAssistHint" id="aApHint">等待车辆辅助驾驶报文 · 车辆唤醒后自动同步</span>
+   <span class="driveAssistGrid">
+    <span class="driveAssistCell"><em>当前路段</em><b id="aApRoad" data-tone="off">—</b></span>
+    <span class="driveAssistCell"><em>变道状态</em><b id="aApLane" data-tone="off">—</b></span>
+    <span class="driveAssistCell"><em>方向盘扭矩</em><b id="aApTorque" data-tone="off">—</b></span>
+   </span>
+  </button>
  </section>
  <section class="aDeck">
   <section id="homeHeat" class="heatCard" aria-label="电池预热">
@@ -2095,12 +2228,101 @@ async function fetchHomeGauge(){
   }catch(e){if(epoch===gaugeEpoch)paintGauge(null)}
   finally{gaugeBusy=false}
 }
+const homeAssistInfo={valid:false,state:255,nag:null,blink:null};
+const HOME_ALC_MAP={
+  1:['未见车道','off'],2:['雷达受限','warn'],3:['跟车巡航','ok'],4:['驶出高速','good'],
+  5:['车速不足','off'],6:['左侧可变','good'],7:['右侧可变','good'],8:['双侧可变','good'],
+  9:['左变道中','good'],10:['右变道中','good'],11:['侧方避让','warn'],12:['侧方避让','warn'],
+  13:['前方避让','warn'],14:['前方避让','warn'],15:['侧方有车','warn'],16:['侧方有车','warn'],
+  17:['视野受限','warn'],18:['系统受限','warn'],19:['待转向灯','ok'],20:['变道中止','warn'],
+  21:['实线禁止','warn'],22:['侧后接近','warn'],23:['侧后接近','warn'],24:['侧后接近','warn'],
+  25:['侧后接近','warn'],26:['车道受限','off'],27:['车道受限','off'],28:['待轻握确认','warn'],
+  29:['变道超时','warn'],30:['路线受限','off']
+};
+function setAssistCell(id,text,tone){
+  const el=$(id);if(!el)return;
+  el.textContent=text;
+  el.dataset.tone=tone||'off';
+}
+function renderHomeAssistCard(){
+  const info=homeAssistInfo,valid=!!info.valid,st=Number(info.state);
+  const apActive=valid&&[3,5,6].includes(st);
+  const apWarn=valid&&[4,8,14].includes(st);
+  const n=info.nag||{},b=info.blink||{};
+  const hoValid=valid&&n.handsOnState!=null&&Number.isFinite(Number(n.handsOnState))&&Number(n.handsOnState)!==15;
+  const ho=hoValid?Number(n.handsOnState):-1;
+  const hoAlert=apActive&&ho>=3&&ho<=10;
+  const card=$('aAp')?.closest('.driveAssist');
+  if(card)card.toggleAttribute('data-warn',apWarn||hoAlert);
+  if(!valid){
+    setAssistCell('aApRoad','—','off');
+    setAssistCell('aApLane','—','off');
+    setAssistCell('aApTorque','—','off');
+    if($('aApHint'))$('aApHint').textContent='等待车辆辅助驾驶报文 · 车辆唤醒后自动同步';
+    return;
+  }
+  if(b.roadValid){
+    if(b.roadRamp&&b.roadNav)setAssistCell('aApRoad','临近匝道','warn');
+    else if(b.roadHighway&&b.roadNav)setAssistCell('aApRoad','高速导航','good');
+    else if(b.roadHighway)setAssistCell('aApRoad','高速/快速路','good');
+    else if(b.roadNav)setAssistCell('aApRoad','城市导航','ok');
+    else setAssistCell('aApRoad','城市道路','off');
+  }else{
+    setAssistCell('aApRoad','—','off');
+  }
+
+  const alcValid=b.alcValid===true&&b.alcState!=null&&Number.isFinite(Number(b.alcState))&&Number(b.alcState)!==31;
+  const alc=alcValid?Number(b.alcState):-1;
+  if(!alcValid)setAssistCell('aApLane',apActive?'车道保持':'未介入',apActive?'ok':'off');
+  else if(alc===0)setAssistCell('aApLane',apActive?'车道保持':'未介入',apActive?'ok':'off');
+  else if(HOME_ALC_MAP[alc])setAssistCell('aApLane',HOME_ALC_MAP[alc][0],HOME_ALC_MAP[alc][1]);
+  else setAssistCell('aApLane','—','off');
+
+  const tqValid=n.torqueValid!==false&&n.torque!=null&&Number.isFinite(Number(n.torque));
+  if(tqValid){
+    const t=Number(n.torque);
+    const sign=t>0.005?'+':t<-0.005?'−':'';
+    const tone=Math.abs(t)>=0.15?(apActive?'good':'ok'):'off';
+    setAssistCell('aApTorque',sign+Math.abs(t).toFixed(2)+' Nm',tone);
+  }else{
+    setAssistCell('aApTorque','—','off');
+  }
+
+  if($('aApHint')){
+    const apName=st===6?'FSD':st===5?'NOA 导航':'自动转向';
+    if(st===14)$('aApHint').textContent='辅助驾驶系统异常 · 请接管车辆并留意车机提示';
+    else if(st===8)$('aApHint').textContent='辅助驾驶正在退出 · 请立即接管方向盘';
+    else if(st===9)$('aApHint').textContent='辅助驾驶已退出 · 当前由驾驶员接管控制';
+    else if(st===4)$('aApHint').textContent='自动转向处于受限状态 · 请保持轻握方向盘';
+    else if(apActive){
+      if(ho>=6&&ho<=10)$('aApHint').textContent='紧急接管提醒 · 请立即轻转方向盘确认在位';
+      else if(ho===5)$('aApHint').textContent='二级声音告警 · 请立即轻握方向盘确认';
+      else if(ho===4)$('aApHint').textContent='一级提示音提醒 · 请轻握方向盘确认在位';
+      else if(ho===3)$('aApHint').textContent='车机屏幕提醒 · 请轻转方向盘确认在位';
+      else if(alcValid&&(alc===9||alc===10))$('aApHint').textContent=apName+'正在自动'+(alc===9?'向左':'向右')+'变道 · 请留意周边路况';
+      else if(alcValid&&alc===4)$('aApHint').textContent='NOA 领航中 · 即将自动驶出当前高速匝道';
+      else if(alcValid&&[15,16,22,23,24,25].includes(alc))$('aApHint').textContent='检测到邻道来车或障碍 · 系统已暂缓变道';
+      else if(alcValid&&[6,7,8].includes(alc))$('aApHint').textContent=apName+'稳定巡航中 · '+(alc===8?'左右双侧':alc===6?'左侧':'右侧')+'车道可变道';
+      else if(st===6)$('aApHint').textContent='FSD 全自动驾驶运行中 · 系统实时接管转向与车速';
+      else if(st===5)$('aApHint').textContent='NOA 领航巡航中 · 沿导航路线保持车道与跟车';
+      else $('aApHint').textContent='自动转向车道居中运行中 · 实时监测方向盘与路况';
+    }else{
+      if(b.roadValid&&b.roadHighway)$('aApHint').textContent='人工驾驶中 · 当前位于高速/快速路，可随时开启辅助驾驶';
+      else if(b.roadValid&&b.roadNav)$('aApHint').textContent='人工驾驶中 · 导航路线进行中，行车时可随时开启';
+      else $('aApHint').textContent='人工驾驶待命 · 开启辅助驾驶后实时显示行车状态';
+    }
+  }
+}
 function updateOverview(traffic,blink){
   const state=blink.displayState??blink.dasState;
   const valid=blink.displayStateValid??blink.dasStateValid;
   const states={0:'未开启',1:'未开启',2:'未开启',3:'自动转向',4:'自动转向受限',5:'NOA 导航',6:'FSD',8:'正在退出',9:'已退出',14:'故障'};
   $('aAp').textContent=valid?states[state]||'状态未知':'等待数据';
-  $('aAp').parentElement.toggleAttribute('data-active',!!valid&&[3,5,6].includes(Number(state)));
+  $('aAp').closest('.driveAssist').toggleAttribute('data-active',!!valid&&[3,5,6].includes(Number(state)));
+  homeAssistInfo.valid=!!valid;homeAssistInfo.state=state;
+  if(valid)homeAssistInfo.blink={...(homeAssistInfo.blink||{}),...blink};
+  else{homeAssistInfo.nag=null;homeAssistInfo.blink=null}
+  renderHomeAssistCard();
   const live=[1,2,3].filter(i=>traffic['can'+i+'TrafficOnline']===true).length;
   $('aCan').textContent=live?live+' 路 CAN 有数据':'等待 CAN 数据';
   $('aCan').parentElement.parentElement.classList.toggle('aOnline',live>0);
@@ -3382,6 +3604,7 @@ function renderHomeFast(s){
   for(let n=1;n<=3;n++){const badge=$('can'+n+'Badge');badge.textContent=['已停止','运行中','总线关闭','恢复中'][t['can'+n+'State']]||'—';badge.className='badge '+(t['can'+n+'State']===2?'bad':t['can'+n+'Ready']?'good':'warn');}
   for(let n=1;n<=3;n++)renderTraffic('can'+n+'Traffic','can'+n+'Age','homeCan'+n+'Name','can'+n+'Badge',t['can'+n+'TrafficSeen'],t['can'+n+'TrafficOnline'],t['can'+n+'TrafficAgeMs']);
 
+  homeAssistInfo.nag=n;
   updateOverview(t,b);
   renderR79Summary(r);
 }
