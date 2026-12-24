@@ -3,7 +3,7 @@
 > **Freedom404** · Developer: **lipanlp**
 > 基于 **ESP32-P4 + 3× SN65HVD230（原生三路 TWAI CAN）** 的特斯拉车控、行车仪表与辅助驾驶增强固件。
 
-当前版本：**`v3.48.6-Ultra`**　｜　[更新日志 (CHANGELOG)](CHANGELOG.md) · [中文离线演示](zh-CN/dashboard_demo.zh-CN.html) · [Releases 下载](https://github.com/lipanlp/Tesla-P4CAN-Ultra/releases)
+当前版本：**`v3.48.7-Ultra`**　｜　[更新日志 (CHANGELOG)](CHANGELOG.md) · [中文离线演示](zh-CN/dashboard_demo.zh-CN.html) · [Releases 下载](https://github.com/lipanlp/Tesla-P4CAN-Ultra/releases)
 
 ---
 
@@ -59,10 +59,10 @@
 ## 快速上手与固件刷写
 
 ### 1. 直接网页 OTA 升级（推荐）
-- **最新正式版（首页辅助驾驶实时状态卡 + 整页排版精修，含全部离车泊入与休眠防唤醒修复）**：
-  - **ESP32-C5 版**：[firmware/Tesla-P4CAN-Ultra-v3.48.6-zhCN-C5-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.6-zhCN-C5-ota.bin)（适用于 **ESP32-P4 REV3.X + ESP32-C5 / 32 MB Flash**）
-  - **ESP32-C6 版**：[firmware/Tesla-P4CAN-Ultra-v3.48.6-zhCN-C6-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.6-zhCN-C6-ota.bin)（适用于 **ESP32-P4 REV3.X + ESP32-C6 / 32 MB Flash**）
-- **历史对照包**：[v3.48.5 C5](firmware/Tesla-P4CAN-Ultra-v3.48.5-zhCN-C5-ota.bin) · [v3.48.5 C6](firmware/Tesla-P4CAN-Ultra-v3.48.5-zhCN-C6-ota.bin)
+- **最新正式版（自动变道期扭矩防退 AP + 眨眼节奏与必熄灭修复 + 远光爆闪新增焕新 `0x3C2` 按键通道与 `0x249` 防丢帧修复）**：
+  - **ESP32-C5 版**：[firmware/Tesla-P4CAN-Ultra-v3.48.7-zhCN-C5-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.7-zhCN-C5-ota.bin)（适用于 **ESP32-P4 REV3.X + ESP32-C5 / 32 MB Flash**）
+  - **ESP32-C6 版**：[firmware/Tesla-P4CAN-Ultra-v3.48.7-zhCN-C6-ota.bin](firmware/Tesla-P4CAN-Ultra-v3.48.7-zhCN-C6-ota.bin)（适用于 **ESP32-P4 REV3.X + ESP32-C6 / 32 MB Flash**）
+- **历史对照包**：[v3.48.6 C5](firmware/Tesla-P4CAN-Ultra-v3.48.6-zhCN-C5-ota.bin) · [v3.48.6 C6](firmware/Tesla-P4CAN-Ultra-v3.48.6-zhCN-C6-ota.bin)
 - **刷写步骤**：
   1. 车辆挂 P 挡，手机连接模块默认热点 `P4-CAN-XXXX`；
   2. 浏览器访问 `http://192.168.4.1`；

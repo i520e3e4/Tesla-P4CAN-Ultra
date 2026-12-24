@@ -24,6 +24,7 @@ static uint32_t tmMs=1000;
 uint32_t millis(){return tmMs;}
 int64_t esp_timer_get_time(){return tmMs*1000LL;}
 bool passive=false,yl=false,held=false;
+uint8_t activeVehicleProfile=5;
 bool canUsbPassive(){return passive;}
 bool canUsbTxHeld(){return passive;}
 bool canMaintenanceActive(){return false;}

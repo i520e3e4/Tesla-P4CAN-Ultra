@@ -963,6 +963,7 @@ static volatile uint32_t nagSkipApInactive = 0;
 static volatile uint32_t nagSkipDecision = 0;
 static volatile uint32_t nagSkipStopped = 0;
 static volatile uint32_t nagSkipSpeedStale = 0;
+static volatile uint32_t nagSkipLaneChange = 0;
 static volatile uint32_t nagStopCarrierTxOk = 0;
 static volatile uint32_t nagBlockMutex = 0;
 static volatile uint32_t nagBlockNativeANotReady = 0;
@@ -1028,6 +1029,7 @@ static inline const char* nagSkipReasonName(uint8_t reason) {
     case NAG_SKIP_DECISION: return "MODE_DECISION";
     case NAG_SKIP_STOPPED: return "STOPPED_0_KPH";
     case NAG_SKIP_SPEED_STALE: return "SPEED_STALE";
+    case NAG_SKIP_LANE_CHANGE: return "LANE_CHANGE";
     default: return "NONE";
   }
 }
@@ -1058,13 +1060,15 @@ static void nagDiagRecordSkip(NagSkipReasonPure reason, uint32_t now) {
     case NAG_SKIP_DECISION: nagSkipDecision++; break;
     case NAG_SKIP_STOPPED: nagSkipStopped++; break;
     case NAG_SKIP_SPEED_STALE: nagSkipSpeedStale++; break;
+    case NAG_SKIP_LANE_CHANGE: nagSkipLaneChange++; break;
     default: break;
   }
   // Routine self-echo and startup/disabled skips would otherwise mask the last
   // driving-relevant interruption. Preserve them in counters, not Last Skip.
   if (reason == NAG_SKIP_HANDS_ON || reason == NAG_SKIP_AP_INVALID ||
       reason == NAG_SKIP_AP_INACTIVE || reason == NAG_SKIP_DECISION ||
-      reason == NAG_SKIP_STOPPED || reason == NAG_SKIP_SPEED_STALE) {
+      reason == NAG_SKIP_STOPPED || reason == NAG_SKIP_SPEED_STALE ||
+      reason == NAG_SKIP_LANE_CHANGE) {
     nagLastSkipReason = (uint8_t)reason;
     nagLastSkipMs = now;
   }
@@ -1924,6 +1928,25 @@ static void nagProcessNativeAFrame(const struct CanFrame& rxf) {
       nagHumanRuntimeReset(false);
     nagDiagRecordSkip(eligibility, nowMs);
     return;
+  }
+
+  // Suspend steering-torque injection during active automatic lane changes
+  // (ALC 9/10) plus a short lane-centering settle window so injected torque
+  // never fights EPAS steering and triggers an Autopilot driver-override abort.
+  if (!ignoreApState) {
+    bool alcValidNow = false;
+    uint8_t alcStateNow = 0xFF;
+    uint32_t alcLastActiveNow = 0;
+    portENTER_CRITICAL(&stateMux);
+    alcValidNow = dasAutoLaneChangeStateValid;
+    alcStateNow = dasAutoLaneChangeState;
+    alcLastActiveNow = dasAlcLastActiveMs;
+    portEXIT_CRITICAL(&stateMux);
+    if (nagLaneChangeBlocksPure(alcValidNow, alcStateNow, alcLastActiveNow, nowMs)) {
+      if (modeNow == MODE_H) nagHumanRuntimeReset(false);
+      nagDiagRecordSkip(NAG_SKIP_LANE_CHANGE, nowMs);
+      return;
+    }
   }
 
   bool pauseAtZero = false;

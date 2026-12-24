@@ -152,7 +152,9 @@ int main(){
  speed(500);tmMs+=20;speed(525);
  for(int i=1;i<=20;i++){tmMs+=250;speed(525+62*i);}
  assert(uPb0100Ms==5000 && uPbDirty);
- ultraWinkStart();ultraWinkTick();assert(!uWinkRunning && !uWinkStepIdx && blinkCalls==1);
+ ultraWinkStart();
+ for(int i=0;i<15;++i){ultraWinkTick();if(i<14){assert(uWinkRunning && !uWinkStepIdx);tmMs+=30;}}
+ assert(!uWinkRunning && !uWinkStepIdx && blinkCalls==15 && uWinkRejected==1);
  blinkAccept=true;ultraWinkStart();ultraWinkTick();assert(uWinkRunning && uWinkStepIdx==1);
  ultraWinkStop();assert(!blinkerTxRequestState.pendingDir);
  sample();uApEnabled=true;uApPhase=UAP_PARKING;
@@ -314,5 +316,104 @@ int main(){
  assert(!uKdMoving);
  tmMs+=120001; ultraAwayParkTick();
  assert(!uApEnabled); // 120 s idle after stop -> auto-disarms cleanly!
- puts("PASS park, drive, recovery, stale HUD, energy, Drag PB, wink ownership, and away-park 0x3A1/0x30A/0x102/0x3C2/0x293");
+
+ // 11. Issue #10: Torque Nag Killer pauses during active ALC (9/10) + 1500 ms settle cooldown
+ assert(!nagAlcInProgressPure(false, 9u));
+ assert(!nagAlcInProgressPure(true, 8u));
+ assert(nagAlcInProgressPure(true, 9u));
+ assert(nagAlcInProgressPure(true, 10u));
+ assert(!nagLaneChangeBlocksPure(true, 8u, 0u, 5000u));
+ assert(nagLaneChangeBlocksPure(true, 9u, 0u, 5000u));
+ assert(nagLaneChangeBlocksPure(true, 10u, 0u, 5000u));
+ assert(nagLaneChangeBlocksPure(true, 8u, 5000u, 6499u));  // within 1500 ms settle
+ assert(!nagLaneChangeBlocksPure(true, 8u, 5000u, 6500u)); // resumed after 1500 ms settle
+
+ // 12. Issue #8A: Wink 6-step sequence compensates beat 0->1, holds final flash +150 ms,
+ //     retries transient busy, and ALWAYS sends final cancel even when 0x3F5 is stale/dark!
+ ultraResetForCanRecovery();
+ tmMs=300000; blinkAccept=true; blinkCalls=0; uWinkCycles=3; uWinkStepMs=650;
+ uHudTurnMs=0; uHudTurnDir=0; // stale 0x3F5 (Model YL worst-case)
+ ultraWinkStart();
+ ultraWinkTick(); // step 0 (LEFT) -> next at +530 ms (650 - 120)
+ assert(uWinkRunning && uWinkStepIdx==1 && uWinkNextMs==tmMs+530u && blinkCalls==1);
+ blinkerTxRequestState.pendingDir=0; // simulate stock 0x249 consumed step 0
+ tmMs+=530; ultraWinkTick(); // step 1 (RIGHT) -> next at +650 ms
+ assert(uWinkRunning && uWinkStepIdx==2 && uWinkNextMs==tmMs+650u && blinkCalls==2);
+ blinkerTxRequestState.pendingDir=0;
+ // Simulate transient busy on step 2 -> retries cleanly after 30 ms without aborting!
+ blinkAccept=false; tmMs+=650; ultraWinkTick();
+ assert(uWinkRunning && uWinkStepIdx==2 && uWinkNextMs==tmMs+30u);
+ blinkAccept=true; tmMs+=30; ultraWinkTick();
+ assert(uWinkRunning && uWinkStepIdx==3);
+ blinkerTxRequestState.pendingDir=0;
+ tmMs+=650; ultraWinkTick(); assert(uWinkStepIdx==4); blinkerTxRequestState.pendingDir=0;
+ tmMs+=650; ultraWinkTick(); assert(uWinkStepIdx==5); blinkerTxRequestState.pendingDir=0;
+ tmMs+=650; ultraWinkTick(); // final flash (step 5, RIGHT) -> cancel scheduled at +800 ms (650+150)!
+ assert(uWinkRunning && uWinkStepIdx==6 && uWinkNextMs==tmMs+800u && uWinkLastDir==2u);
+ blinkerTxRequestState.pendingDir=0;
+ // Even with stale/dark 0x3F5, cancel step MUST fire dir=2 and stop cleanly!
+ const int beforeCancel=blinkCalls;
+ tmMs+=800; ultraWinkTick();
+ assert(!uWinkRunning && blinkCalls==beforeCancel+1 && blinkerTxRequestState.pendingDir==2u);
+ // If driver activated hazards (live==3) on fresh 0x3F5, cancel yields cleanly
+ ultraResetForCanRecovery();
+ tmMs=320000; uWinkCycles=1; uWinkStepMs=650; blinkAccept=true; blinkCalls=0;
+ ultraWinkStart();
+ ultraWinkTick(); blinkerTxRequestState.pendingDir=0; tmMs+=530;
+ ultraWinkTick(); blinkerTxRequestState.pendingDir=0; tmMs+=800;
+ uHudTurnDir=3u; uHudTurnMs=tmMs;
+ const int beforeHazardCancel=blinkCalls;
+ ultraWinkTick();
+ assert(!uWinkRunning && blinkCalls==beforeHazardCancel);
+
+ // 13. Issue #8B: High-Beam Strobe dual-path (0x249 counter advance + mutex retry + release,
+ //     AND 0x3C2 MUX 1 steering-wheel high-beam for Model YL / Juniper / Highland)
+ ultraResetForCanRecovery();
+ yl=false; activeVehicleProfile=5; rc=0; tmMs=400000; countTx=0;
+ uint8_t s249[4]={0x00,0x05,0x00,0x00}; // ctr=5, idle
+ s249[0]=leftStalkChecksumPure(s249,5);
+ ultraStrobeObserve(P4_BODY,0x249,4,s249,tmMs);
+ ultraStrobeSetRunning(true);
+ // 13a. Mutex busy on edge does NOT drop the edge; retries on next tick
+ held=true; ultraStrobeTick(); assert(countTx==0); held=false;
+ ultraStrobeTick();
+ assert(countTx==1 && lastTxFrame.can_id==0x249 && ((lastTxFrame.data[1]>>4)&3u)==1u && (lastTxFrame.data[1]&0x0Fu)==6u);
+ // 13b. Next half-cycle edge without new stock RX advances counter 6 -> 7 (zero duplicate ctr!)
+ tmMs+=115; ultraStrobeTick();
+ assert(countTx==2 && lastTxFrame.can_id==0x249 && ((lastTxFrame.data[1]>>4)&3u)==0u && (lastTxFrame.data[1]&0x0Fu)==7u);
+ // 13c. Stopping during ON half-cycle emits 1 clean OFF release frame
+ tmMs+=115; ultraStrobeObserve(P4_BODY,0x249,4,s249,tmMs); ultraStrobeTick(); // back to ON
+ assert(countTx==3 && ((lastTxFrame.data[1]>>4)&3u)==1u);
+ ultraStrobeSetRunning(false); ultraStrobeTick();
+ assert(countTx==4 && ((lastTxFrame.data[1]>>4)&3u)==0u);
+ // 13d. Model YL: 0x3C2 MUX 1 steering-wheel high-beam preferred even when 0x249 turn stalk exists!
+ ultraResetForCanRecovery();
+ yl=true; activeVehicleProfile=1; rc=0; tmMs=500000; countTx=0; uStrobeAuth=true; uStrobeMode=0; uStrobeSec=0;
+ ultraStrobeObserve(P4_BODY,0x249,4,s249,tmMs); // YL has turn-only 0x249
+ uint8_t s3c2Idle[8]={0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x80}; // mux1, hb=0, opaque d7=0x80
+ uint8_t s3c2Press[8]={0x01,0x00,0x00,0x00,0x00,0x80,0x00,0x80}; // mux1, hb=0b10 (0x80)
+ ultraStrobeObserve(P4_BODY,0x3C2,8,s3c2Idle,tmMs);
+ // Web UI manual start on YL selects 0x3C2 MUX 1 (not 0x249!) and preserves byte 7
+ ultraStrobeSetRunning(true); ultraStrobeTick();
+ assert(countTx==1 && lastTxFrame.can_id==0x3C2 && lastTxFrame.can_dlc==8);
+ assert((lastTxFrame.data[5]&0xC0u)==0x80u && lastTxFrame.data[7]==0x80u);
+ ultraStrobeSetRunning(false); ultraStrobeTick();
+ assert(countTx==2 && lastTxFrame.can_id==0x3C2 && (lastTxFrame.data[5]&0xC0u)==0x00u);
+ // 13e. Short + Long press on 0x3C2 MUX 1 triggers hold-to-run strobe and stops cleanly on release!
+ tmMs+=100; ultraStrobeObserve(P4_BODY,0x3C2,8,s3c2Press,tmMs);
+ tmMs+=150; ultraStrobeObserve(P4_BODY,0x3C2,8,s3c2Idle,tmMs); // short press 150 ms
+ assert(uStrobeWaitLong && !uStrobeRunning);
+ tmMs+=200; ultraStrobeObserve(P4_BODY,0x3C2,8,s3c2Press,tmMs); // long press down
+ tmMs+=300; ultraStrobeObserve(P4_BODY,0x3C2,8,s3c2Press,tmMs); // held >=280 ms -> fires!
+ assert(uStrobeRunning && uStrobePath3c2 && uStrobeHoldToRun);
+ ultraStrobeTick();
+ assert(countTx==3 && lastTxFrame.can_id==0x3C2 && (lastTxFrame.data[5]&0xC0u)==0x80u);
+ // Release stops hold-to-run immediately and emits OFF release frame
+ tmMs+=50; ultraStrobeObserve(P4_BODY,0x3C2,8,s3c2Idle,tmMs);
+ assert(!uStrobeRunning);
+ ultraStrobeTick();
+ assert(countTx==4 && lastTxFrame.can_id==0x3C2 && (lastTxFrame.data[5]&0xC0u)==0x00u);
+ yl=false; activeVehicleProfile=5;
+
+ puts("PASS park, drive, recovery, stale HUD, energy, Drag PB, wink timing/cancel, strobe 0x249+0x3C2, ALC nag gate, and away-park");
 }

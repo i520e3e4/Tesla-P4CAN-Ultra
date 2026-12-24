@@ -45,6 +45,7 @@ static volatile uint32_t uWinkNextMs = 0;
 static volatile uint32_t uWinkToken = 1000;
 static volatile uint32_t uWinkTriggered = 0;
 static uint32_t uWinkRejected=0;
+static uint8_t  uWinkRetries=0;
 static uint32_t uWinkAcceptedToken=0, uWinkAcceptedMs=0;
 
 // AP Auto-Wiper Off state (0x3E9 DAS_bodyControls)
@@ -97,6 +98,7 @@ static void ultraWinkStart() {
   uWinkTotalSteps = (uint8_t)(uWinkCycles * 2u); // L, R, L, R... + 1 final cancel step
   uWinkStepIdx = 0;
   uWinkLastDir = 0;
+  uWinkRetries = 0;
   uWinkNextMs = now;
   uWinkRunning = true;
   uWinkTriggered++;
@@ -122,6 +124,7 @@ static void ultraWinkStop() {
   }
   portEXIT_CRITICAL(&blinkAMux);
   uWinkAcceptedToken=0;
+  uWinkRetries=0;
   portEXIT_CRITICAL(&ultraWwMux);
 }
 
@@ -191,22 +194,46 @@ static void ultraWinkTick() {
   }
   const bool cancel=uWinkStepIdx>=uWinkTotalSteps;
   const uint8_t dir=cancel ? uWinkLastDir : (uWinkStepIdx&1u)?2u:1u;
-  if (canUsbPassive() || canTxAdministrativeHold || (cancel && (!fresh || live!=dir))) {
+  // On the final cancel step, ALWAYS cancel the last wink direction unless
+  // fresh 0x3F5 explicitly proves the driver activated hazards or switched
+  // to the opposite direction. Never skip cancel on dark half-cycles or stale
+  // 0x3F5 frames (which previously left the last turn signal stuck ON on YL).
+  const bool driverTookOver = fresh && (live==3u || (live!=0u && live!=dir));
+  if (canUsbPassive() || canTxAdministrativeHold || (cancel && driverTookOver)) {
     portEXIT_CRITICAL(&ultraWwMux);
     ultraWinkStop();return;
   }
   const uint32_t token=++uWinkToken;
   const bool accepted=requestBlinkerTx(dir,BLINKER_TX_SOURCE_S3XY_PURE,token,now,true);
   if(!accepted) {
-    ++uWinkRejected;
-    uWinkRunning=false;
+    // Transiently busy (e.g. previous pulse still releasing): retry cleanly
+    // instead of aborting mid-sequence and leaving a turn signal blinking.
+    if (++uWinkRetries < 15u) {
+      uWinkNextMs = now + 30u;
+    } else {
+      ++uWinkRejected;
+      uWinkRetries = 0;
+      uWinkRunning = false;
+    }
   } else {
+    uWinkRetries = 0;
     uWinkAcceptedToken=token;uWinkAcceptedMs=now;
-    if(cancel)uWinkRunning=false;
-    else {
+    if(cancel) {
+      uWinkRunning=false;
+    } else {
+      const uint8_t curIdx = uWinkStepIdx;
       uWinkLastDir=dir;
       ++uWinkStepIdx;
-      uWinkNextMs=now+uWinkStepMs;
+      // Cold-start OFF->LEFT lights ~120 ms sooner than L<->R cross-switches
+      // on VCFRONT; compensate beat 0->1 and give the final flash +150 ms hold
+      // before cancelling so beat 1->2 is even and the last flash is never cut.
+      uint32_t waitMs = uWinkStepMs;
+      if (curIdx == 0u) {
+        waitMs = (uWinkStepMs > 520u) ? (uint32_t)(uWinkStepMs - 120u) : 400u;
+      } else if (uWinkStepIdx >= uWinkTotalSteps) {
+        waitMs = (uint32_t)uWinkStepMs + 150u;
+      }
+      uWinkNextMs=now+waitMs;
     }
   }
   portEXIT_CRITICAL(&ultraWwMux);

@@ -5,6 +5,34 @@
 
 ---
 
+## `v3.48.7-Ultra` — 2026-12-24
+
+### 中文
+- **扭矩免打扰自动变道期防退出 AP（#10）**（`runtime_gate_pure.h` / `p4can_core_state.h` / `vehicle_logic.h` / `can_runtime.h` / `can_core.h` / `tests/ultra/runtime.cpp`）：
+  - 新增自动变道感知门控（`nagAlcInProgressPure()` / `nagLaneChangeBlocksPure()`）：监测到 `0x399` 自动变道执行中（`ALC = 9 / 10`）及变道完成后 **`1500 ms` 居中回正保护窗**期间，自动暂停 A / B / C / H 全模式 `0x370` 扭矩注入（Mode H 同步重置进行中的高扭矩事件），避免与方向盘主动转向对抗触碰反向抢舵阈值而退出 AP；
+  - 诊断面板 `Last Skip` 同步支持 `LANE_CHANGE` 标记，AP 退出或 CAN 恢复时自动清零状态。
+- **左右眨眼致谢节奏补偿、防吞尾拍与必熄灭修复（#8）**（`ultra_wink_wiper.h` / `tests/ultra/runtime.cpp`）：
+  - 修复 Model YL 等车型上因 `0x3F5` 暗半周期或刷新慢导致最后一次取消帧被跳过、转向灯结束后不自动熄灭的问题：改为只要未手动切双闪或切反方向灯就必然补发结束取消帧；
+  - 新增第 1→2 拍冷启动节拍补偿（`-120 ms`，下限 `400 ms`）与最后一拍保持余量（`+150 ms`），并将瞬态通道忙由直接中止改为 `30 ms` 自动重试（最多 15 次），解决前两次间隔偏长与最后一下被吞问题。
+- **远光爆闪双通道升级：新增焕新车型 `0x3C2` 按键远光支持并修复 `0x249` 拨杆爆闪异常（#8）**（`ultra_strobe.h` / `ultra_recovery.h` / `zh-CN/dashboard_source.zh-CN.html` / `zh-CN/dashboard_demo.zh-CN.html` / `index_html.h` / `tests/ultra/runtime.cpp`）：
+  - **支持 Model YL / Model Y Juniper / Model 3 Highland 方向盘按键远光**：新增 `P4_BODY 0x3C2` MUX 1（`d5[7:6] = 0x80`，保留透明字节 `d7` 与转向灯位）监听、手势识别（短按+长按 / 三连按）与覆写发送，焕新车型网页手动触发自动优先选择 `0x3C2`；
+  - **修复 `0x249` 拨杆车型（如 21 款 Model 3）爆闪卡顿/漏闪**：记录 `uStrobeLastTxCtr` 消除半周期翻转时的重复滚码，将发送互斥锁获取由 `0` 提升至 `1 ms` 且遇忙自动重挂不丢边沿，并在停止爆闪时补发 1 帧干净的 OFF 释放帧；
+  - 网页远光频闪面板同步升级为双通道模板与统计展示。
+- **同步发布 ESP32-C5 与 ESP32-C6 双版本官方 OTA 固件**（均为 ESP32-P4 REV3.X + 32 MB Flash 中文版）。
+
+### English
+- **Suspend Torque Nag Killer During Auto Lane Changes to Prevent AP Disengagement (#10)** (`runtime_gate_pure.h`, `p4can_core_state.h`, `vehicle_logic.h`, `can_runtime.h`, `can_core.h`, `tests/ultra/runtime.cpp`):
+  - Added `nagAlcInProgressPure()` / `nagLaneChangeBlocksPure()` to pause `0x370` steering-torque injection across all modes (A/B/C/H) while `0x399` reports an active lane change (`ALC = 9 / 10`) plus a **`1500 ms` lane-centering settle window** afterward, resetting any in-flight Mode H peak so injected torque never triggers Tesla's driver-override AP disengagement; reports `LANE_CHANGE` in Nag diagnostics (`Last Skip`).
+- **Fixed Wink Thank-You Cadence, Swallowed Final Flash & Stuck-On Blinker (#8)** (`ultra_wink_wiper.h`, `tests/ultra/runtime.cpp`):
+  - Always sends the final cancel tap unless fresh `0x3F5` explicitly proves driver hazard or opposite-direction takeover (fixing stuck-on final turn signals on Model YL when `0x3F5` is dark/stale);
+  - Added `-120 ms` cold-start beat compensation on beat 0→1, `+150 ms` hold margin on the final flash before cancelling, and non-aborting `30 ms` retry (up to 15 attempts) on transient blinker-busy collisions.
+- **Dual-Path High-Beam Strobe (`0x3C2` Button + `0x249` Stalk Reliability Fixes) (#8)** (`ultra_strobe.h`, `ultra_recovery.h`, dashboards, `index_html.h`, `tests/ultra/runtime.cpp`):
+  - Added `P4_BODY 0x3C2` MUX 1 (`d5[7:6] = 0x80`, preserving opaque byte 7 and turn bits) gesture detection and TX for Model YL / Model Y Juniper / Model 3 Highland steering-wheel high-beam buttons, auto-preferred on refresh profiles for manual Web UI triggers;
+  - Fixed `0x249` stalk strobe counter collisions (`uStrobeLastTxCtr` non-repeating rolling counter), upgraded TX barrier wait from `0` to `1 ms` with automatic edge re-arm on contention, and added a clean 1-frame OFF release pulse on stop.
+- **Dual ESP32-C5 & ESP32-C6 OTA Release Binaries**: Shipped verified 32 MB Flash zh-CN OTA binaries for both C5 and C6 wireless co-processors.
+
+---
+
 ## `v3.48.6-Ultra` — 2026-12-23
 
 ### 中文

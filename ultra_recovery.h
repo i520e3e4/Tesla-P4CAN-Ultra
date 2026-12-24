@@ -45,7 +45,9 @@ static void ultraResetForCanRecovery() {
   memset(uPedalHist,0,sizeof(uPedalHist));
   portEXIT_CRITICAL(&ultraDrvMux);
   portENTER_CRITICAL(&ultraStrobeMux);
-  uStrobeRunning=uStrobeHoldToRun=uStrobeTplValid=uStrobeWaitLong=false;
+  uStrobeRunning=uStrobeHoldToRun=uStrobeTplValid=uStrobe3c2Valid=uStrobeWaitLong=false;
+  uStrobeLastTxCtrValid=uStrobeLastSentPull=uStrobeNeedReleaseTx=false;
+  uStrobeHumanPull249=uStrobeHumanPull3c2=false;
   uStrobePulls=0;uStrobeNeedRxOverride=uStrobeNeedEdgeTx=false;
   portEXIT_CRITICAL(&ultraStrobeMux);
   ultraWinkStop();
